@@ -1,17 +1,18 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:happy_wedz/Bottombars/HomeScreen.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:http/http.dart' as http;
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:google_sign_in/google_sign_in.dart';
-
 import 'authservice.dart';
+import 'guestlist/guestlist.dart';
 import 'main.dart';
 
 
 class ProfileSettingsScreen extends StatefulWidget {
-  const ProfileSettingsScreen({super.key});
+  const  ProfileSettingsScreen({super.key});
 
   @override
   State<ProfileSettingsScreen> createState() => _ProfileSettingsScreenState();
@@ -41,7 +42,17 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
     super.initState();
     _loadUserData();
   }
+  Future<bool> _isProfileComplete() async {
+    final prefs = await SharedPreferences.getInstance();
 
+    final mobile = prefs.getString('user_mobile');
+    final venue = prefs.getString('wedding_venue');
+    final date = prefs.getString('wedding_date');
+
+    return mobile != null && mobile.isNotEmpty &&
+        venue != null && venue.isNotEmpty &&
+        date != null && date.isNotEmpty;
+  }
   // -----------------------------------------------------
   // LOGIN CHECK
   // -----------------------------------------------------
@@ -172,6 +183,40 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
     }
   }
 
+
+
+  Future<void> fetchAndSaveUserProfile() async {
+    final prefs = await SharedPreferences.getInstance();
+
+    final userId = prefs.getInt("user_id");
+    if (userId == null) return;
+
+    final url = 'https://happywedz.com/api/user/$userId';
+
+    try {
+      final response = await http.get(Uri.parse(url));
+
+      if (response.statusCode == 200) {
+        final data = jsonDecode(response.body);
+
+        if (data['success'] == true) {
+          final user = data['user'];
+
+          // 🔐 SAVE EVERYTHING YOU NEED
+          prefs.setString('user_name', user['name'] ?? '');
+          prefs.setString('user_email', user['email'] ?? '');
+          prefs.setString('user_mobile', user['phone'] ?? '');
+          prefs.setString('wedding_venue', user['weddingVenue'] ?? '');
+          prefs.setString('wedding_date', user['weddingDate'] ?? '');
+          prefs.setString('user_photo', user['profileImage'] ?? '');
+
+          print('✅ Profile fetched & saved');
+        }
+      }
+    } catch (e) {
+      print('❌ Profile fetch error: $e');
+    }
+  }
   // -----------------------------------------------------
   // UPDATE PROFILE
   // -----------------------------------------------------
@@ -211,16 +256,38 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body);
 
+        // if (data['success'] == true) {
+        //   final prefs = await SharedPreferences.getInstance();
+        //   final user = data['user'];
+        //
+        //   prefs.setString('user_mobile', user['phone'] ?? '');
+        //   prefs.setString('wedding_venue', user['weddingVenue'] ?? '');
+        //   prefs.setString('wedding_date', user['weddingDate'] ?? '');
+        //
+        //   _showSnackBar('Profile updated successfully ✔️');
+        // }
         if (data['success'] == true) {
           final prefs = await SharedPreferences.getInstance();
           final user = data['user'];
 
-          prefs.setString('user_mobile', user['phone'] ?? '');
-          prefs.setString('wedding_venue', user['weddingVenue'] ?? '');
-          prefs.setString('wedding_date', user['weddingDate'] ?? '');
+          await prefs.setString('user_mobile', user['phone'] ?? '');
+          await prefs.setString('wedding_venue', user['weddingVenue'] ?? '');
+          await prefs.setString('wedding_date', user['weddingDate'] ?? '');
 
           _showSnackBar('Profile updated successfully ✔️');
-        } else {
+
+          // ✅ CHECK PROFILE COMPLETION
+          final complete = await _isProfileComplete();
+
+          if (complete && mounted) {
+            Navigator.pushAndRemoveUntil(
+              context,
+              MaterialPageRoute(builder: (_) => const GuestListDashboard()),
+                  (route) => false,
+            );
+          }
+        }
+        else {
           _showSnackBar('Update failed');
         }
       } else {
@@ -273,7 +340,34 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
               ),
             ),
           ),
-
+          Positioned(
+            top: 16,
+            left: 16,
+            child: SafeArea(
+              child: InkWell(
+                onTap: () {
+                  Navigator.pushAndRemoveUntil(
+                    context,
+                    MaterialPageRoute(builder: (_) => const WeddingHomePage()),
+                        (route) => false,
+                  );
+                },
+                borderRadius: BorderRadius.circular(30),
+                child: Container(
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(
+                    color: Colors.white.withOpacity(0.3),
+                    shape: BoxShape.circle,
+                  ),
+                  child: const Icon(
+                    Icons.arrow_back_ios_new,
+                    color: Colors.white,
+                    size: 20,
+                  ),
+                ),
+              ),
+            ),
+          ),
           SafeArea(
             child: SingleChildScrollView(
               physics: BouncingScrollPhysics(),

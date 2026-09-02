@@ -2,10 +2,10 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>CADisableMinimumFrameDurationOnPhone</key>
+	<true/>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
-	<key>GIDClientID</key>
-    <string>27907630225-5lrd2ds3vm93971en62lpocn8n8gu7po.apps.googleusercontent.com</string>
 	<key>CFBundleDisplayName</key>
 	<string>Happy Wedz</string>
 	<key>CFBundleExecutable</key>
@@ -24,12 +24,29 @@
 	<string>????</string>
 	<key>CFBundleVersion</key>
 	<string>$(FLUTTER_BUILD_NUMBER)</string>
+	<key>FirebaseAppDelegateProxyEnabled</key>
+	<true/>
+	<key>CFBundleURLTypes</key>
+<array>
+  <dict>
+    <key>CFBundleTypeRole</key>
+    <string>Editor</string>
+    <key>CFBundleURLSchemes</key>
+    <array>
+	<string>com.googleusercontent.apps.5404414440-h9lrfcs3qh4godlcn591tqqciml6a7ft</string>
+    </array>
+  </dict>
+</array>
+
 	<key>LSRequiresIPhoneOS</key>
+	<true/>
+	<key>UIApplicationSupportsIndirectInputEvents</key>
 	<true/>
 	<key>UILaunchStoryboardName</key>
 	<string>LaunchScreen</string>
 	<key>UIMainStoryboardFile</key>
 	<string>Main</string>
+
 	<key>UISupportedInterfaceOrientations</key>
 	<array>
 		<string>UIInterfaceOrientationPortrait</string>
@@ -43,9 +60,23 @@
 		<string>UIInterfaceOrientationLandscapeLeft</string>
 		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
-	<key>CADisableMinimumFrameDurationOnPhone</key>
-	<true/>
-	<key>UIApplicationSupportsIndirectInputEvents</key>
-	<true/>
+<key>LSApplicationQueriesSchemes</key>
+<array>
+  <string>google</string>
+  <string>com.googleusercontent.apps</string>
+</array>
+
+<key>NSPhotoLibraryUsageDescription</key>
+	<string>Happy Wedz needs access to your photo library to allow you to select and upload images.</string>
+
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>Happy Wedz needs permission to save images to your photo library.</string>
+
+	<key>NSCameraUsageDescription</key>
+	<string>Happy Wedz needs camera access to capture photos for profiles and posts.</string>
+<key>NSAppleIDUsageDescription</key>
+<string>We use Apple Sign In to easily create your account.</string>
+
+
 </dict>
 </plist>

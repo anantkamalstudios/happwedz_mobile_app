@@ -1,29 +1,52 @@
 import 'dart:async';
 import 'dart:convert';
-
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:firebase_app_check/firebase_app_check.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:g_recaptcha_v3/g_recaptcha_v3.dart';
 import 'package:google_api_availability/google_api_availability.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:happy_wedz/Bottombars/HomeScreen.dart';
-
 import 'package:hive_flutter/adapters.dart';
 import 'package:http/http.dart' as http;
 import 'package:provider/provider.dart' show MultiProvider, ChangeNotifierProvider;
 import 'package:shared_preferences/shared_preferences.dart';
-
+import 'package:sign_in_with_apple/sign_in_with_apple.dart';
 import 'Wishlist/Wishlistscreen.dart';
-
+import 'package:crypto/crypto.dart';
 import 'ai_chat_screen/ai_chat_screen.dart';
-
 import 'guestlist/guestlist.dart';
 import 'internetconnection.dart';
+import 'dart:io';
+import 'dart:math';
+
+
+// ===============================
+// 🔐 APPLE SIGN-IN HELPERS
+// ===============================
+
+// Generate secure random nonce
+String generateNonce([int length = 32]) {
+  const charset =
+      '0123456789ABCDEFGHIJKLMNOPQRSTUVXYZabcdefghijklmnopqrstuvwxyz-._';
+  final random = Random.secure();
+  return List.generate(
+    length,
+    (_) => charset[random.nextInt(charset.length)],
+  ).join();
+}
+
+// SHA-256 hash for Apple
+String sha256ofString(String input) {
+  final bytes = utf8.encode(input);
+  return sha256.convert(bytes).toString();
+}
+
 
 
 Future<void> main() async {
@@ -54,14 +77,17 @@ Future<void> main() async {
   final savedUserId = prefs.getInt('user_id') ?? 0;
 
   runApp(
-    MultiProvider(
-      providers: [
-        ChangeNotifierProvider(create: (_) => ConnectivityProvider()),
-        ChangeNotifierProvider(
-          create: (_) => ChatProvider()..setUserId(savedUserId),
-        ),
-      ],
-      child: const MyApp(),
+
+    ProviderScope(
+      child: MultiProvider(
+        providers: [
+          ChangeNotifierProvider(create: (_) => ConnectivityProvider()),
+          ChangeNotifierProvider(
+            create: (_) => ChatProvider()..setUserId(savedUserId),
+          ),
+        ],
+        child: const MyApp(),
+      ),
     ),
   );
 }
@@ -90,7 +116,7 @@ class MyApp extends StatelessWidget {
           ],
         );
       },
-      home: const AuthWrapper(),
+      home: const AuthCheckScreen(),
     );
   }
 }
@@ -106,8 +132,6 @@ class AuthWrapper extends StatelessWidget {
     return const BottomBars();
   }
 }
-
-
 
 class Country {
   final String name;
@@ -160,6 +184,52 @@ class CountryData {
   ];
 }
 
+class AuthCheckScreen extends StatefulWidget {
+  const AuthCheckScreen({Key? key}) : super(key: key);
+
+  @override
+  _AuthCheckScreenState createState() => _AuthCheckScreenState();
+}
+
+class _AuthCheckScreenState extends State<AuthCheckScreen> {
+
+  @override
+  void initState() {
+    super.initState();
+    checkLogin();
+  }
+
+  Future<void> checkLogin() async {
+    final prefs = await SharedPreferences.getInstance();
+    final token = prefs.getString('auth_token');
+    final userId = prefs.getInt('user_id');
+
+    await Future.delayed(const Duration(milliseconds: 600)); // small splash effect
+
+    if (token != null && userId != null && userId > 0) {
+      // USER IS LOGGED IN → GO TO HOME
+      Navigator.pushReplacement(
+        context,
+        MaterialPageRoute(builder: (_) => const BottomBars()),
+      );
+    } else {
+      // USER NOT LOGGED IN → GO TO SIGN IN
+      Navigator.pushReplacement(
+        context,
+        MaterialPageRoute(builder: (_) => const SignInScreen()),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return const Scaffold(
+      body:HomeShimmerOverlay()
+    );
+  }
+}
+
+
 class SignInScreen extends StatefulWidget {
   const SignInScreen({Key? key}) : super(key: key);
 
@@ -170,9 +240,119 @@ class SignInScreen extends StatefulWidget {
 class _SignInScreenState extends State<SignInScreen> {
   final GoogleSignIn _googleSignIn = GoogleSignIn(
     scopes: ['email', 'profile'],
-    // clientId:
-    //   '5404414440-cpfrtjjfh6maga878im03li5lmpqga30.apps.googleusercontent.com'
+  
   );
+
+
+
+Future<void> fetchAndSaveUserProfile() async {
+    final prefs = await SharedPreferences.getInstance();
+
+    final userId = prefs.getInt("user_id");
+    if (userId == null) return;
+
+    final url = 'https://happywedz.com/api/user/$userId';
+
+    try {
+      final response = await http.get(Uri.parse(url));
+
+      if (response.statusCode == 200) {
+        final data = jsonDecode(response.body);
+
+        if (data['success'] == true) {
+          final user = data['user'];
+
+          // 🔐 SAVE EVERYTHING YOU NEED
+          prefs.setString('user_name', user['name'] ?? '');
+          prefs.setString('user_email', user['email'] ?? '');
+          prefs.setString('user_mobile', user['phone'] ?? '');
+          prefs.setString('wedding_venue', user['weddingVenue'] ?? '');
+          prefs.setString('wedding_date', user['weddingDate'] ?? '');
+          prefs.setString('user_photo', user['profileImage'] ?? '');
+
+          print('✅ Profile fetched & saved');
+        }
+      }
+    } catch (e) {
+      print('❌ Profile fetch error: $e');
+    }
+  }
+
+
+Future<void> _signInWithApple() async {
+  try {
+    print('🍎 Apple Sign-In started');
+
+    final appleCredential = await SignInWithApple.getAppleIDCredential(
+      scopes: [
+        AppleIDAuthorizationScopes.email,
+        AppleIDAuthorizationScopes.fullName,
+      ],
+    );
+
+    print('🍏 Apple credential received');
+    print('👉 userIdentifier: ${appleCredential.userIdentifier}');
+    print('👉 email: ${appleCredential.email}');
+print('🔐 Apple identityToken (JWT):');
+print(appleCredential.identityToken);
+
+
+    if (appleCredential.identityToken == null) {
+      print('❌ identityToken is null');
+      _showSnackBar('Apple login failed');
+      return;
+    }
+
+    print('📡 Sending token to backend...');
+
+    final response = await http.post(
+      Uri.parse('https://happywedz.com/api/user/apple-auth'),
+      headers: {'Content-Type': 'application/json'},
+      body: jsonEncode({
+        "id_token": appleCredential.identityToken,
+      }),
+    );
+
+    print('📨 Backend response status: ${response.statusCode}');
+    print('📨 Backend response body: ${response.body}');
+
+    if (response.statusCode == 200) {
+      final data = jsonDecode(response.body);
+
+      print('✅ Parsed response: $data');
+
+      if (data['success'] == true) {
+        final prefs = await SharedPreferences.getInstance();
+
+        await prefs.setInt('user_id', data['user']['id']);
+        await prefs.setString('auth_token', data['token']);
+        await prefs.setBool('isLoggedIn', true);
+
+	await fetchAndSaveUserProfile();
+
+        print('💾 User data saved locally');
+        print('➡️ Navigating to BottomBars');
+
+        Navigator.pushReplacement(
+          context,
+          MaterialPageRoute(builder: (_) => const BottomBars()),
+        );
+      } else {
+        print('❌ Backend success=false');
+        print('❌ Message: ${data['message']}');
+        _showSnackBar(data['message'] ?? 'Apple login failed');
+      }
+    } else {
+      print('🚨 Server error: ${response.statusCode}');
+      _showSnackBar('Apple server error');
+    }
+  } catch (e, stack) {
+    print('🔥 Apple Sign-In Exception: $e');
+    print(stack);
+    _showSnackBar('Apple Sign-In cancelled or failed');
+  }
+}
+
 
   Future<void> _signInWithGoogle() async {
     print('🟡 Starting Google Sign-In process...');
@@ -215,6 +395,9 @@ class _SignInScreenState extends State<SignInScreen> {
 
           await prefs.setString('auth_token', token);
           await prefs.setString('user_photo', googleUser.photoUrl ?? '');
+          await prefs.setBool('isLoggedIn', true);
+
+	  await fetchAndSaveUserProfile();
 
           _showSnackBar('Welcome ${user['name']}');
           print("user_id: ${user['id']}");
@@ -302,6 +485,20 @@ class _SignInScreenState extends State<SignInScreen> {
                     ),
                   ),
                   const SizedBox(height: 30),
+                  if (Platform.isIOS) ...[
+  const SizedBox(height: 20),
+  SizedBox(
+    width: double.infinity,
+    height: 60,
+    child: SignInWithAppleButton(
+      style: SignInWithAppleButtonStyle.black,
+      borderRadius: BorderRadius.circular(15),
+      onPressed: _signInWithApple,
+    ),
+  ),
+],
+                  const SizedBox(height: 30),
+                  
                   TextButton(
                     onPressed: () {},
                     child: Text(
@@ -324,216 +521,6 @@ class _SignInScreenState extends State<SignInScreen> {
 }
 
 
-
-
-
-// class TruecallerScreen extends StatelessWidget {
-//   final Map<String, String> userData;
-//
-//   const TruecallerScreen({Key? key, required this.userData}) : super(key: key);
-//
-//   @override
-//   Widget build(BuildContext context) {
-//     final String displayName = userData['name'] ?? '';
-//     final String contact = userData['phone'] ?? userData['email'] ?? '';
-//     final String method = userData['method'] ?? '';
-//
-//     return Scaffold(
-//       body: Container(
-//         decoration: const BoxDecoration(
-//           gradient: LinearGradient(
-//             begin: Alignment.topCenter,
-//             end: Alignment.bottomCenter,
-//             colors: [
-//               Color(0xFFFF69B4),
-//               Color(0xFFFFB6C1),
-//               Colors.white,
-//             ],
-//             stops: [0.0, 0.3, 0.6],
-//           ),
-//         ),
-//         child: SafeArea(
-//           child: Stack(
-//             children: [
-//               // Decorative bunting at top
-//               Positioned(
-//                 top: 0,
-//                 right: 0,
-//                 child: Image.network(
-//                   'https://cdn-icons-png.flaticon.com/512/2917/2917995.png',
-//                   width: MediaQuery.of(context).size.width * 0.8,
-//                   fit: BoxFit.contain,
-//                   errorBuilder: (context, error, stackTrace) => const SizedBox(),
-//                 ),
-//               ),
-//               // Dimmed background overlay
-//               Container(
-//                 color: Colors.black.withOpacity(0.4),
-//               ),
-//               // Bottom sheet
-//               Align(
-//                 alignment: Alignment.bottomCenter,
-//                 child: Container(
-//                   decoration: const BoxDecoration(
-//                     color: Colors.white,
-//                     borderRadius: BorderRadius.only(
-//                       topLeft: Radius.circular(25),
-//                       topRight: Radius.circular(25),
-//                     ),
-//                   ),
-//                   child: Padding(
-//                     padding: const EdgeInsets.all(30),
-//                     child: Column(
-//                       mainAxisSize: MainAxisSize.min,
-//                       crossAxisAlignment: CrossAxisAlignment.start,
-//                       children: [
-//                         // Dynamic user name
-//                         Text(
-//                           'Hi, $displayName',
-//                           style: GoogleFonts.poppins(
-//                             fontSize: 28,
-//                             fontWeight: FontWeight.w600,
-//                             color: const Color(0xFF424242),
-//                           ),
-//                         ),
-//                         const SizedBox(height: 10),
-//                         Text(
-//                           'To get started, please login/signup',
-//                           style: GoogleFonts.poppins(
-//                             fontSize: 16,
-//                             color: Colors.grey.shade600,
-//                           ),
-//                         ),
-//                         const SizedBox(height: 30),
-//                         // Continue button showing dynamic phone/email
-//                         ElevatedButton(
-//                           onPressed: () {
-//                             Navigator.push(
-//                               context,
-//                               MaterialPageRoute(
-//                                 builder: (context) => const UserRoleScreen(),
-//                               ),
-//                             );
-//                           },
-//                           style: ElevatedButton.styleFrom(
-//                             backgroundColor: const Color(0xFFE91E63),
-//                             minimumSize: const Size(double.infinity, 60),
-//                             shape: RoundedRectangleBorder(
-//                               borderRadius: BorderRadius.circular(15),
-//                             ),
-//                             elevation: 0,
-//                           ),
-//                           child: Text(
-//                             'CONTINUE WITH $contact',
-//                             style: GoogleFonts.poppins(
-//                               fontSize: 16,
-//                               fontWeight: FontWeight.w600,
-//                               color: Colors.white,
-//                               letterSpacing: 0.5,
-//                             ),
-//                           ),
-//                         ),
-//                         const SizedBox(height: 20),
-//                         // "Use another method" button
-//                         Center(
-//                           child: TextButton(
-//                             onPressed: () {
-//                               // Navigate back to SignInScreen for alternate method
-//                               Navigator.pop(context, false);
-//                             },
-//                             child: Text(
-//                               'USE ANOTHER METHOD',
-//                               style: GoogleFonts.poppins(
-//                                 fontSize: 14,
-//                                 color: Colors.grey.shade500,
-//                                 fontWeight: FontWeight.w500,
-//                                 letterSpacing: 0.5,
-//                               ),
-//                             ),
-//                           ),
-//                         ),
-//                         const SizedBox(height: 15),
-//                         // Info text
-//                         RichText(
-//                           text: TextSpan(
-//                             style: GoogleFonts.poppins(
-//                               fontSize: 12,
-//                               color: Colors.grey.shade500,
-//                             ),
-//                             children: const [
-//                               TextSpan(
-//                                 text: 'By continuing you consent to share your Truecaller profile information with ',
-//                               ),
-//                               TextSpan(
-//                                 text: 'Happy Wedz',
-//                                 style: TextStyle(fontWeight: FontWeight.w600),
-//                               ),
-//                               TextSpan(text: ', and agree to the '),
-//                               TextSpan(
-//                                 text: 'privacy policy',
-//                                 style: TextStyle(
-//                                   color: Color(0xFF00ACC1),
-//                                   decoration: TextDecoration.underline,
-//                                 ),
-//                               ),
-//                               TextSpan(text: ' and '),
-//                               TextSpan(
-//                                 text: 'terms of service',
-//                                 style: TextStyle(
-//                                   color: Color(0xFF00ACC1),
-//                                   decoration: TextDecoration.underline,
-//                                 ),
-//                               ),
-//                               TextSpan(text: ' of '),
-//                               TextSpan(
-//                                 text: 'Happy Wedz',
-//                                 style: TextStyle(fontWeight: FontWeight.w600),
-//                               ),
-//                               TextSpan(text: '.'),
-//                             ],
-//                           ),
-//                         ),
-//                         const SizedBox(height: 20),
-//                         // Instant verification info
-//                         Center(
-//                           child: Row(
-//                             mainAxisSize: MainAxisSize.min,
-//                             children: [
-//                               Text(
-//                                 'Instant Verification by ',
-//                                 style: GoogleFonts.poppins(
-//                                   fontSize: 13,
-//                                   color: Colors.grey.shade600,
-//                                 ),
-//                               ),
-//                               Image.network(
-//                                 'https://cdn-icons-png.flaticon.com/512/732/732221.png',
-//                                 height: 20,
-//                                 errorBuilder: (context, error, stackTrace) => Text(
-//                                   'Truecaller',
-//                                   style: GoogleFonts.poppins(
-//                                     fontSize: 13,
-//                                     color: const Color(0xFF2196F3),
-//                                     fontWeight: FontWeight.w600,
-//                                   ),
-//                                 ),
-//                               ),
-//                             ],
-//                           ),
-//                         ),
-//                         const SizedBox(height: 10),
-//                       ],
-//                     ),
-//                   ),
-//                 ),
-//               ),
-//             ],
-//           ),
-//         ),
-//       ),
-//     );
-//   }
-// }
 
 class UserRoleScreen extends StatelessWidget {
   const UserRoleScreen({Key? key}) : super(key: key);
@@ -560,34 +547,7 @@ class UserRoleScreen extends StatelessWidget {
               Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  // Back button
-                  // Padding(
-                  //   padding: const EdgeInsets.all(20),
-                  //   child: GestureDetector(
-                  //     onTap: () {
-                  //       Navigator.pushAndRemoveUntil(
-                  //         context,
-                  //         MaterialPageRoute(
-                  //           builder: (context) => const BottomBars(), // 👉 main screen
-                  //         ),
-                  //             (route) => false, // clear all previous routes
-                  //       );
-                  //     },
-                  //     child: Container(
-                  //       width: 50,
-                  //       height: 50,
-                  //       decoration: BoxDecoration(
-                  //         color: Colors.white.withOpacity(0.9),
-                  //         shape: BoxShape.circle,
-                  //       ),
-                  //       child: const Icon(
-                  //         Icons.arrow_back_ios_new,
-                  //         color: Color(0xFF424242),
-                  //         size: 20,
-                  //       ),
-                  //     ),
-                  //   ),
-                  // ),
+                
                   const SizedBox(height: 130),
 
                   // Progress indicator
@@ -1139,66 +1099,6 @@ class _WeddingCityScreenState extends State<WeddingCityScreen> {
 
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 // 👇 Don't import signin_screen.dart since it's already in main.dart
 
 Future<bool> ensureLoggedIn(BuildContext context) async {
@@ -1517,42 +1417,6 @@ class _TravelPromoScreenState extends State<TravelPromoScreen> {
 
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 class MakeMyTripHomePage extends StatelessWidget {
   const MakeMyTripHomePage({Key? key}) : super(key: key);
 
@@ -1851,6 +1715,32 @@ class MakeMyTripHomePage extends StatelessWidget {
         ),
       ),
     );
+  }
+}
+
+
+class AuthUtils {
+  static const int tokenExpiryDays = 2;
+
+  // Check if token expired
+  static Future<bool> isTokenExpired() async {
+    final prefs = await SharedPreferences.getInstance();
+    final savedAt = prefs.getString('token_saved_at');
+
+    if (savedAt == null) return true; // No token saved
+
+    final savedTime = DateTime.parse(savedAt);
+    final now = DateTime.now();
+
+    final difference = now.difference(savedTime).inDays;
+
+    return difference >= tokenExpiryDays;
+  }
+
+  // Logout function
+  static Future<void> logout() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.clear();
   }
 }
 
@@ -2604,23 +2494,3 @@ class MakeMyTripHomePage extends StatelessWidget {
 
 
 
-
-
-//
-//
-// rules_version = '2';
-//
-// service cloud.firestore {
-// match /databases/{database}/documents {
-// match /{document=**} {
-// allow read, write: if
-// request.time < timestamp.date(2025, 11, 6);
-// }
-// }
-// }
-
-
-
-
-
-// gt7crz05tgi0o3mk10wimjig0irao0fr7xgsljqdfh8

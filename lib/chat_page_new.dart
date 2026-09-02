@@ -912,16 +912,6 @@ import 'package:http/http.dart' as http;
 import 'package:intl/intl.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-////////////////////////////////////////////////////////////////////////////////////////////
-// // import statements you need
-// import 'dart:async';
-// import 'dart:convert';
-// import 'package:flutter/material.dart';
-// import 'package:happy_wedz/profile.dart';
-// import 'package:intl/intl.dart';
-// import 'package:shared_preferences/shared_preferences.dart';
-// import 'package:http/http.dart' as http;
-
 // ---------------------------
 // ChatService (all APIs)
 // ---------------------------
@@ -1283,16 +1273,44 @@ class _ChatPageState extends State<ChatPage> {
   //----------------------------------------------------------------------
   // NORMAL SEND MESSAGE
   //----------------------------------------------------------------------
+  // Future<void> sendMsg() async {
+  //   final text = controller.text.trim();
+  //   if (text.isEmpty) return;
+  //
+  //   controller.clear();
+  //
+  //   print("➡ Sending user message: $text");
+  //
+  //   await ChatService.sendMessage(
+  //     conversationId: conversationId!,
+  //     senderId: widget.currentUid,
+  //     receiverId: widget.otherUid,
+  //     message: text,
+  //   );
+  //
+  //   fetchMessages();
+  // }
   Future<void> sendMsg() async {
     final text = controller.text.trim();
     if (text.isEmpty) return;
 
+    // 🚫 HARD STOP if conversation not ready
+    if (conversationId == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text("Chat is starting, please wait..."),
+        ),
+      );
+      return;
+    }
+
     controller.clear();
 
     print("➡ Sending user message: $text");
+    print("🧠 Using conversationId = $conversationId");
 
     await ChatService.sendMessage(
-      conversationId: conversationId!,
+      conversationId: conversationId!, // SAFE NOW
       senderId: widget.currentUid,
       receiverId: widget.otherUid,
       message: text,

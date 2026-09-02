@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:shimmer/shimmer.dart';
 
 import 'package:video_player/video_player.dart';
 import 'package:flutter/material.dart';
@@ -21,6 +22,7 @@ import '../Wishlist/Wishlistscreen.dart';
 import '../ai_chat_screen/ai_chat_screen.dart';
 import '../designstudio.dart';
 import '../einvite1/einvite.dart';
+import '../einvite1/template_listscreen.dart';
 import '../favscreen.dart';
 import '../fetch_location.dart';
 import '../ideas.dart';
@@ -1018,12 +1020,15 @@ class _WeddingHomePageState extends State<WeddingHomePage> {
   int completedCount = 0;
   int totalTasks = 0;
   List<String> upcomingTasks = [];
+  bool checklistLoading = false;
+
   DateTime? weddingDate;
   @override
   void initState() {
     super.initState();
     _loadInitialData();
     loadStories();
+    _loadChecklistSummary();
 
   }
   Future<void> loadStories() async {
@@ -1121,18 +1126,6 @@ class _WeddingHomePageState extends State<WeddingHomePage> {
 // ---------- BLOG CATEGORIES ----------
   List<dynamic> blogCategories = [];
   bool isLoadingBlogCategories = true;
-  // Future<List<Map<String, dynamic>>> fetchStories() async {
-  //   final response = await http.get(Uri.parse('https://happywedz.com/api/blog-categories/all'));
-  // print(response);
-  //   if (response.statusCode == 200) {
-  //     final Map<String, dynamic> decodedJson = json.decode(response.body);
-  //     final List<dynamic> dataList = decodedJson['data'];
-  //     return dataList.cast<Map<String, dynamic>>().toList();
-  //   } else {
-  //     throw Exception('Failed to load stories');
-  //   }
-  //
-  // }
   Future<List<Map<String, dynamic>>> fetchStories() async {
     try {
       final response = await http.get(
@@ -1162,35 +1155,7 @@ class _WeddingHomePageState extends State<WeddingHomePage> {
     }
   }
 
-  // Future<void> fetchBlogCategories() async {
-  //   setState(() => isLoadingBlogCategories = true);
-  //
-  //   try {
-  //     final response = await http.get(
-  //       Uri.parse("https://happywedz.com/api/blog-categories/all"),
-  //       headers: {"Accept": "application/json"},
-  //     );
-  //
-  //     if (response.statusCode == 200) {
-  //       final decoded = json.decode(response.body);
-  //
-  //       final List<dynamic> data =
-  //       decoded is Map && decoded['data'] is List
-  //           ? decoded['data'] as List<dynamic>
-  //           : [];
-  //
-  //       setState(() {
-  //         blogCategories = data;
-  //         isLoadingBlogCategories = false;
-  //       });
-  //     } else {
-  //       setState(() => isLoadingBlogCategories = false);
-  //     }
-  //   } catch (e) {
-  //     debugPrint("Blog Categories Error: $e");
-  //     setState(() => isLoadingBlogCategories = false);
-  //   }
-  // }
+
 
   void _showLocationSelection(BuildContext context) async {
     if (_cities.isEmpty && !_isLoadingCities) {
@@ -1342,29 +1307,7 @@ class _WeddingHomePageState extends State<WeddingHomePage> {
     }
   }
 
-  // Future<void> fetchBlogPosts() async {
-  //   setState(() => isLoadingBlogPosts = true);
-  //   try {
-  //     final response = await http.get(Uri.parse("https://happywedz.com/api/blog-deatils/all"));
-  //     if (response.statusCode == 200) {
-  //       final decoded = json.decode(response.body);
-  //       // check shape — some APIs return {data: [...] } else root list
-  //       final List<dynamic> data = decoded is Map && decoded['data'] is List
-  //           ? decoded['data'] as List<dynamic>
-  //           : (decoded is List ? decoded : []);
-  //       setState(() {
-  //         blogPosts = data;
-  //         isLoadingBlogPosts = false;
-  //       });
-  //     } else {
-  //       debugPrint('fetchBlogPosts error: ${response.statusCode}');
-  //       setState(() => isLoadingBlogPosts = false);
-  //     }
-  //   } catch (e) {
-  //     debugPrint('fetchBlogPosts exception: $e');
-  //     setState(() => isLoadingBlogPosts = false);
-  //   }
-  // }
+
   Future<bool> checkUserHasFavourites() async {
     final prefs = await SharedPreferences.getInstance();
     final token = prefs.getString('auth_token') ?? '';
@@ -1392,6 +1335,59 @@ class _WeddingHomePageState extends State<WeddingHomePage> {
     }
 
     return false;
+  }
+
+  //  checklist
+  Future<void> _loadChecklistSummary() async {
+    try {
+      setState(() => checklistLoading = true);
+
+      final prefs = await SharedPreferences.getInstance();
+      final token = prefs.getString('auth_token') ?? '';
+      final userId = prefs.getInt('user_id');
+
+      if (userId == null || token.isEmpty) return;
+
+      final url =
+      Uri.parse("https://happywedz.com/api/new-checklist/newChecklist/user/$userId");
+
+      final res = await http.get(
+        url,
+        headers: {
+          "Authorization": "Bearer $token",
+          "Accept": "application/json",
+        },
+      );
+
+      if (res.statusCode != 200) return;
+
+      final body = json.decode(res.body);
+      final List list = body["data"] ?? [];
+
+      int completed = 0;
+      final List<String> upcoming = [];
+
+      for (final item in list) {
+        final status = item["status"]?.toString() ?? "pending";
+        final title = item["text"]?.toString() ?? "";
+
+        if (status == "completed") {
+          completed++;
+        } else if (title.isNotEmpty) {
+          upcoming.add(title);
+        }
+      }
+
+      setState(() {
+        totalTasks = list.length;
+        completedCount = completed;
+        upcomingTasks = upcoming.take(3).toList(); // show max 3
+      });
+    } catch (e) {
+      debugPrint("❌ Checklist summary error: $e");
+    } finally {
+      setState(() => checklistLoading = false);
+    }
   }
 
   // -------- UI BUILD --------
@@ -1437,38 +1433,33 @@ class _WeddingHomePageState extends State<WeddingHomePage> {
                             completedCount: completedCount,
                             totalTasks: totalTasks,
                             upcomingTasks: upcomingTasks,
-                            onTap: () {
-                              Navigator.of(context).push(PageRouteBuilder(
-                                transitionDuration: const Duration(milliseconds: 600),
-                                pageBuilder: (_, __, ___) => const WeddingTimelinePage(),
-                                transitionsBuilder: (_, animation, __, child) {
-                                  final curved = CurvedAnimation(parent: animation, curve: Curves.easeInOut);
-                                  return FadeTransition(
-                                    opacity: curved,
-                                    child: SlideTransition(
-                                      position: Tween<Offset>(
-                                        begin: const Offset(0, 0.1),
-                                        end: Offset.zero,
-                                      ).animate(curved),
-                                      child: child,
-                                    ),
-                                  );
-                                },
-                              ));
+                            onTap: () async{
+                              await Navigator.of(context).push(
+                                PageRouteBuilder(
+                                  transitionDuration: const Duration(milliseconds: 600),
+                                  pageBuilder: (_, __, ___) => const WeddingTimelinePage(),
+                                  transitionsBuilder: (_, animation, __, child) {
+                                    final curved =
+                                    CurvedAnimation(parent: animation, curve: Curves.easeInOut);
+                                    return FadeTransition(
+                                      opacity: curved,
+                                      child: SlideTransition(
+                                        position: Tween<Offset>(
+                                          begin: const Offset(0, 0.1),
+                                          end: Offset.zero,
+                                        ).animate(curved),
+                                        child: child,
+                                      ),
+                                    );
+                                  },
+                                ),
+                              );
+
+// 🔥 refresh summary after coming back
+                              await _loadChecklistSummary();
                             },
                           ),
-                          // const SizedBox(height: 30),
-                          // _buildTrendingTodaySection(),
-                          // const SizedBox(height: 20),
-                          // _buildViewAllTrendingButton(),
-                          // const SizedBox(height: 30),
-                          // _buildHappyWedsServicesSection(),
-                          // const SizedBox(height: 30),
-                          // _buildWeddingIdeasSection(),
-                          // const SizedBox(height: 20),
-                          // _buildViewAllWeddingIdeasButton(),
-                          // const SizedBox(height: 30),
-                          // _buildFeaturedVideoSection(),
+
                           const SizedBox(height: 30),
                           _buildInterestingReadsSection(),
                           const SizedBox(height: 20),
@@ -1486,42 +1477,6 @@ class _WeddingHomePageState extends State<WeddingHomePage> {
               ),
             ),
           ),
-
-          // floating AI button (unchanged)
-          // Positioned(
-          //   bottom: 20,
-          //   right: 20,
-          //   child: GestureDetector(
-          //     onTap: () {
-          //       Navigator.push(
-          //         context,
-          //         MaterialPageRoute(builder: (_) => const AiChatScreen()),
-          //       );
-          //     },
-          //     child: AnimatedContainer(
-          //       duration: const Duration(milliseconds: 600),
-          //       curve: Curves.easeInOut,
-          //       decoration: BoxDecoration(
-          //         shape: BoxShape.circle,
-          //         gradient: const LinearGradient(
-          //           colors: [Color(0xFF6A5AE0), Color(0xFFB26BF2)],
-          //           begin: Alignment.topLeft,
-          //           end: Alignment.bottomRight,
-          //         ),
-          //         boxShadow: [BoxShadow(color: Colors.pink.withOpacity(0.5), blurRadius: 20, spreadRadius: 5)],
-          //       ),
-          //       padding: const EdgeInsets.all(18),
-          //       // child: const VideoIcon(),
-          //       child: SizedBox(
-          //         height: 35,
-          //         width: 35,
-          //         child: Image.asset('assets/shadiai-unscreen.gif'),
-          //       ),
-          //
-          //       // child: const Icon(Icons.auto_awesome, color: Colors.white, size: 32),
-          //     ),
-          //   ),
-          // ),
     Positioned(
     bottom: 20,
     right: 20,
@@ -1549,13 +1504,13 @@ class _WeddingHomePageState extends State<WeddingHomePage> {
     ),
 
     // Bigger button
-    padding: const EdgeInsets.all(20),
+    // padding: const EdgeInsets.all(20),
 
     // ⭐ Directly increase the image size
     child: Image.asset(
     'assets/shadiai-unscreen.gif',
-    height: 35,     // 🔥 Increase image height
-    width: 35,      // 🔥 Increase image width
+    height: 70,     // 🔥 Increase image height
+    width: 70,      // 🔥 Increase image width
     fit: BoxFit.contain,
     ),
     ),
@@ -1563,22 +1518,124 @@ class _WeddingHomePageState extends State<WeddingHomePage> {
     ),
 
           // global loading overlay that only hides after initial loads complete
-          if (isLoading)
-            Container(
-              width: double.infinity,
-              height: double.infinity,
-              color: Colors.white.withOpacity(0.9),
-              child: const Center(
-                child: CircularProgressIndicator(),
-                // Replace with LoadingLogo(size: 130) if you have it
-              ),
-            ),
+          // if (isLoading)
+            if (isLoading)
+              const HomeShimmerOverlay(),
+
+          // Container(
+            //   width: double.infinity,
+            //   height: double.infinity,
+            //   color: Colors.white.withOpacity(0.9),
+            //   child: const Center(
+            //     child: HomeShimmerOverlay(),
+            //     // Replace with LoadingLogo(size: 130) if you have it
+            //   ),
+            // ),
         ],
       ),
     );
   }
 
+  // floating AI button (unchanged)
+  // Positioned(
+  //   bottom: 20,
+  //   right: 20,
+  //   child: GestureDetector(
+  //     onTap: () {
+  //       Navigator.push(
+  //         context,
+  //         MaterialPageRoute(builder: (_) => const AiChatScreen()),
+  //       );
+  //     },
+  //     child: AnimatedContainer(
+  //       duration: const Duration(milliseconds: 600),
+  //       curve: Curves.easeInOut,
+  //       decoration: BoxDecoration(
+  //         shape: BoxShape.circle,
+  //         gradient: const LinearGradient(
+  //           colors: [Color(0xFF6A5AE0), Color(0xFFB26BF2)],
+  //           begin: Alignment.topLeft,
+  //           end: Alignment.bottomRight,
+  //         ),
+  //         boxShadow: [BoxShadow(color: Colors.pink.withOpacity(0.5), blurRadius: 20, spreadRadius: 5)],
+  //       ),
+  //       padding: const EdgeInsets.all(18),
+  //       // child: const VideoIcon(),
+  //       child: SizedBox(
+  //         height: 35,
+  //         width: 35,
+  //         child: Image.asset('assets/shadiai-unscreen.gif'),
+  //       ),
+  //
+  //       // child: const Icon(Icons.auto_awesome, color: Colors.white, size: 32),
+  //     ),
+  //   ),
+  // ),
+// const SizedBox(height: 30),
+  // _buildTrendingTodaySection(),
+  // const SizedBox(height: 20),
+  // _buildViewAllTrendingButton(),
+  // const SizedBox(height: 30),
+  // _buildHappyWedsServicesSection(),
+  // const SizedBox(height: 30),
+  // _buildWeddingIdeasSection(),
+  // const SizedBox(height: 20),
+  // _buildViewAllWeddingIdeasButton(),
+  // const SizedBox(height: 30),
+  // _buildFeaturedVideoSection(),
   // -------- HEADER & UI helper widgets (kept similar, trimmed where not needed) --------
+  // Future<void> fetchBlogPosts() async {
+  //   setState(() => isLoadingBlogPosts = true);
+  //   try {
+  //     final response = await http.get(Uri.parse("https://happywedz.com/api/blog-deatils/all"));
+  //     if (response.statusCode == 200) {
+  //       final decoded = json.decode(response.body);
+  //       // check shape — some APIs return {data: [...] } else root list
+  //       final List<dynamic> data = decoded is Map && decoded['data'] is List
+  //           ? decoded['data'] as List<dynamic>
+  //           : (decoded is List ? decoded : []);
+  //       setState(() {
+  //         blogPosts = data;
+  //         isLoadingBlogPosts = false;
+  //       });
+  //     } else {
+  //       debugPrint('fetchBlogPosts error: ${response.statusCode}');
+  //       setState(() => isLoadingBlogPosts = false);
+  //     }
+  //   } catch (e) {
+  //     debugPrint('fetchBlogPosts exception: $e');
+  //     setState(() => isLoadingBlogPosts = false);
+  //   }
+  // }
+  // Future<void> fetchBlogCategories() async {
+  //   setState(() => isLoadingBlogCategories = true);
+  //
+  //   try {
+  //     final response = await http.get(
+  //       Uri.parse("https://happywedz.com/api/blog-categories/all"),
+  //       headers: {"Accept": "application/json"},
+  //     );
+  //
+  //     if (response.statusCode == 200) {
+  //       final decoded = json.decode(response.body);
+  //
+  //       final List<dynamic> data =
+  //       decoded is Map && decoded['data'] is List
+  //           ? decoded['data'] as List<dynamic>
+  //           : [];
+  //
+  //       setState(() {
+  //         blogCategories = data;
+  //         isLoadingBlogCategories = false;
+  //       });
+  //     } else {
+  //       setState(() => isLoadingBlogCategories = false);
+  //     }
+  //   } catch (e) {
+  //     debugPrint("Blog Categories Error: $e");
+  //     setState(() => isLoadingBlogCategories = false);
+  //   }
+  // }
   Widget _buildHeader() {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
@@ -1630,17 +1687,34 @@ class _WeddingHomePageState extends State<WeddingHomePage> {
           ),
           const SizedBox(width: 10),
           InkWell(
-            onTap: () {
-            Navigator.push(
-              context,
-              MaterialPageRoute(builder: (_) => const ProfileSettingsScreen()));
+            onTap: () async {
+              SharedPreferences prefs = await SharedPreferences.getInstance();
+              bool isLoggedIn = prefs.getBool("isLoggedIn") ?? false;
+
+              if (!isLoggedIn) {
+                // User NOT logged in → go to SignInScreen
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(builder: (_) => const SignInScreen()),
+                );
+              } else {
+                // User logged in → go to Profile Settings
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(builder: (_) => const ProfileSettingsScreen()),
+                );
+              }
             },
             child: Container(
               padding: const EdgeInsets.all(8),
-              decoration: BoxDecoration(color: Colors.white.withOpacity(0.2), shape: BoxShape.circle),
+              decoration: BoxDecoration(
+                color: Colors.white.withOpacity(0.2),
+                shape: BoxShape.circle,
+              ),
               child: const Icon(Icons.person, color: Colors.white, size: 20),
             ),
-          ),
+          )
+
         ])
       ]),
     );
@@ -1723,7 +1797,10 @@ class _WeddingHomePageState extends State<WeddingHomePage> {
                 InkWell(
                   onTap: () {
                     if (category.subcategories.isNotEmpty) {
-                      final subcategoryName = category.subcategories.first.name;
+                      final subcategory = category.subcategories.first;
+
+                      final subcategoryName = subcategory["name"] ?? "";
+                      // final subcategoryName = category.subcategories.first.name;
                       Navigator.push(
                         context,
                         MaterialPageRoute(
@@ -1867,11 +1944,11 @@ class _WeddingHomePageState extends State<WeddingHomePage> {
               Navigator.push(
                 context,
                 MaterialPageRoute(
-                  builder: (_) => const WeddingInvitesScreen1(),
+                  builder: (_) => const EInvitationScreen(),
                 ),
               );
             },
-            child: _buildPlanningToolCard('Build your\nDigital E-invites', 'on app launch', Colors.purple[100]!, Icons.card_giftcard, Colors.purple),
+            child: _buildPlanningToolCard('Build your\nDigital E-invites', 'on app launch', Colors.purple[100]!, Icons.insert_invitation, Colors.purple),
           ),
         ),
         const SizedBox(width: 12),
@@ -1986,8 +2063,16 @@ class _WeddingHomePageState extends State<WeddingHomePage> {
             margin: const EdgeInsets.only(right: 12),
             child: InkWell(
               onTap: () {
-                // navigate to VendorDetailsScreen(service: venue)
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => VendorDetailsScreen(
+                    service: venue,
+                    ),
+                  ),
+                );
               },
+
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 ClipRRect(
                   borderRadius: BorderRadius.circular(12),
@@ -2031,7 +2116,7 @@ class _WeddingHomePageState extends State<WeddingHomePage> {
         padding: const EdgeInsets.symmetric(vertical: 15),
         decoration: BoxDecoration(border: Border.all(color: Colors.pink), borderRadius: BorderRadius.circular(25)),
         child: const Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-          Text('View all venues', style: TextStyle(color: Colors.pink, fontSize: 16, fontWeight: FontWeight.w600)),
+          Text('View all Venues', style: TextStyle(color: Colors.pink, fontSize: 16, fontWeight: FontWeight.w600)),
           SizedBox(width: 5),
           Icon(Icons.arrow_forward_ios, color: Colors.pink, size: 16),
         ]),
@@ -2095,7 +2180,16 @@ class _WeddingHomePageState extends State<WeddingHomePage> {
             width: 200,
             margin: const EdgeInsets.only(right: 12),
             child: InkWell(
-              onTap: () {},
+              onTap: () {
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => VendorDetailsScreen(
+                      service: photo,
+                    ),
+                  ),
+                );
+              },
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 ClipRRect(borderRadius: BorderRadius.circular(12), child: Image.network(imageUrl, height: 120, width: 200, fit: BoxFit.cover, loadingBuilder: (context, child, loadingProgress) {
                   if (loadingProgress == null) return child;
@@ -2134,7 +2228,7 @@ class _WeddingHomePageState extends State<WeddingHomePage> {
         padding: const EdgeInsets.symmetric(vertical: 15),
         decoration: BoxDecoration(border: Border.all(color: Colors.pink), borderRadius: BorderRadius.circular(25)),
         child: const Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-          Text('View all photographers', style: TextStyle(color: Colors.pink, fontSize: 16, fontWeight: FontWeight.w600)),
+          Text('View all Photographers', style: TextStyle(color: Colors.pink, fontSize: 16, fontWeight: FontWeight.w600)),
           SizedBox(width: 5),
           Icon(Icons.arrow_forward_ios, color: Colors.pink, size: 16),
         ]),
@@ -3014,22 +3108,8 @@ class VendorCategory {
 
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 class BottomBars extends StatefulWidget {
-  const BottomBars({super.key});
+  const  BottomBars({super.key});
 
   @override
   State<BottomBars> createState() => _BottomBarsState();
@@ -3110,16 +3190,18 @@ class _BottomBarsState extends State<BottomBars> {
           ),
           BottomNavigationBarItem(
             icon: Container(
-              padding: const EdgeInsets.all(8),
+              // padding: const EdgeInsets.all(8),
               decoration: const BoxDecoration(
                 color: Colors.white,
                 shape: BoxShape.circle,
               ),
-              child: const Icon(
-                Icons.add,
-                color: Colors.pink,
-                size: 20,
+              child: Image.asset(
+                'assets/tryimg.png',
+                width: 40,
+                height: 40,
+                fit: BoxFit.contain,
               ),
+
             ),
             label: 'DesignStudio',
           ),
@@ -3378,3 +3460,112 @@ class _VideoIconState extends State<VideoIcon> {
     );
   }
 }
+class HomeShimmerOverlay extends StatelessWidget {
+  const HomeShimmerOverlay({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: double.infinity,
+      height: double.infinity,
+      color: Colors.white.withOpacity(0.95),
+      child: SafeArea(
+        child: Shimmer.fromColors(
+          baseColor: Colors.grey.shade300,
+          highlightColor: Colors.grey.shade100,
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.symmetric(horizontal: 20),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+
+                /// 🔹 Header placeholder
+                Container(
+                  height: 60,
+                  width: double.infinity,
+                  margin: const EdgeInsets.only(top: 16),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                ),
+
+                const SizedBox(height: 24),
+
+                /// 🔹 Category cards
+                Row(
+                  children: List.generate(3, (index) {
+                    return Expanded(
+                      child: Container(
+                        height: 90,
+                        margin: EdgeInsets.only(
+                          right: index == 2 ? 0 : 12,
+                        ),
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(16),
+                        ),
+                      ),
+                    );
+                  }),
+                ),
+
+                const SizedBox(height: 30),
+
+                /// 🔹 Section title
+                Container(height: 16, width: 180, color: Colors.white),
+
+                const SizedBox(height: 16),
+
+                /// 🔹 Horizontal list shimmer
+                SizedBox(
+                  height: 160,
+                  child: ListView.separated(
+                    scrollDirection: Axis.horizontal,
+                    itemBuilder: (_, __) => Container(
+                      width: 140,
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        borderRadius: BorderRadius.circular(16),
+                      ),
+                    ),
+                    separatorBuilder: (_, __) =>
+                    const SizedBox(width: 16),
+                    itemCount: 4,
+                  ),
+                ),
+
+                const SizedBox(height: 30),
+
+                /// 🔹 Large card
+                Container(
+                  height: 200,
+                  width: double.infinity,
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(20),
+                  ),
+                ),
+
+                const SizedBox(height: 60),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+// Future<List<Map<String, dynamic>>> fetchStories() async {
+//   final response = await http.get(Uri.parse('https://happywedz.com/api/blog-categories/all'));
+// print(response);
+//   if (response.statusCode == 200) {
+//     final Map<String, dynamic> decodedJson = json.decode(response.body);
+//     final List<dynamic> dataList = decodedJson['data'];
+//     return dataList.cast<Map<String, dynamic>>().toList();
+//   } else {
+//     throw Exception('Failed to load stories');
+//   }
+//
+// }

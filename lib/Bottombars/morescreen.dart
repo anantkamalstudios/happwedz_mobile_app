@@ -7,14 +7,19 @@ import '../InboxScreen.dart';
 import '../RealWedding/share_ur_story.dart';
 import '../Review.dart';
 import '../Wishlist/Wishlistscreen.dart';
+import 'package:google_sign_in/google_sign_in.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../ai_chat_screen/ai_chat_screen.dart';
 import '../budget/budget.dart';
 import '../einvite/einvite.dart';
 import '../einvite1/einvite.dart';
+import '../einvite1/template_listscreen.dart';
 import '../ideas.dart';
 import '../login.dart';
 import '../main.dart';
+import '../movment_plus/bottom_nav_bar.dart';
+import '../movment_plus/movment_plus_dashboard.dart';
 import '../my_bookings/my_bookings.dart';
 import '../packages.dart';
 import '../planning.dart';
@@ -52,7 +57,6 @@ class _MoreOptionsScreenState extends State<MoreOptionsScreen> {
             children: [
               // Top App Bar
                _buildAppBar(context),
-
               // Menu Items
               Expanded(
                 child: Container(
@@ -64,6 +68,11 @@ class _MoreOptionsScreenState extends State<MoreOptionsScreen> {
                         icon: Icons.shopping_bag,
                         title: 'Budget',
                         onTap: () => _handleMenuTap(context, 'Budget'),
+                      ),
+                      _buildMenuItem(
+                        icon: Icons.shopping_bag,
+                        title: 'Movment Plus',
+                        onTap: () => _handleMenuTap(context, 'Movment Plus'),
                       ),
                       _buildMenuItem(
                         icon: Icons.mail_outline,
@@ -110,16 +119,16 @@ class _MoreOptionsScreenState extends State<MoreOptionsScreen> {
                       //   title: 'Packages',
                       //   onTap: () => _handleMenuTap(context, 'Packages'),
                       // ),
-                      _buildMenuItem(
-                        icon: Icons.rate_review_outlined,
-                        title: 'Rate on Play Store',
-                        onTap: () => _handleMenuTap(context, 'Rate on Play Store'),
-                      ),
-                      _buildMenuItem(
-                        icon: Icons.help_outline,
-                        title: 'Help & Support',
-                        onTap: () => _handleMenuTap(context, 'Help & Support'),
-                      ),
+                      // _buildMenuItem(
+                      //   icon: Icons.rate_review_outlined,
+                      //   title: 'Rate on Play Store',
+                      //   onTap: () => _handleMenuTap(context, 'Rate on Play Store'),
+                      // ),
+                      // _buildMenuItem(
+                      //   icon: Icons.help_outline,
+                      //   title: 'Help & Support',
+                      //   onTap: () => _handleMenuTap(context, 'Help & Support'),
+                      // ),
                       _buildMenuItem(
                         icon: Icons.share,
                         title: 'Share App',
@@ -259,8 +268,11 @@ class _MoreOptionsScreenState extends State<MoreOptionsScreen> {
 
   void _handleMenuTap(BuildContext context, String menuTitle) async {
     switch (menuTitle) {
+      case 'Movment Plus':
+        Navigator.push(context, MaterialPageRoute(builder: (_) => CustomBottomBar()));
+        break;
       case 'E-Invites':
-        Navigator.push(context, MaterialPageRoute(builder: (_) => WeddingInvitesScreen1()));
+        Navigator.push(context, MaterialPageRoute(builder: (_) => EInvitationScreen()));
         break;
         case 'Budget':
         Navigator.push(context, MaterialPageRoute(builder: (_) => BudgetPage()));
@@ -278,7 +290,7 @@ class _MoreOptionsScreenState extends State<MoreOptionsScreen> {
         Navigator.push(context, MaterialPageRoute(builder: (_) => Inboxscreen()));
         break;
       case 'Guestlist':
-        Navigator.push(context, MaterialPageRoute(builder: (_) => GuestListScreen()));
+        Navigator.push(context, MaterialPageRoute(builder: (_) => GuestListDashboard()));
         break;
 
       case 'Planning':
@@ -369,32 +381,39 @@ class _MoreOptionsScreenState extends State<MoreOptionsScreen> {
       context: context,
       builder: (BuildContext context) {
         return AlertDialog(
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(15),
-          ),
-          title: const Text(
-            'Logout',
-            style: TextStyle(
-              fontWeight: FontWeight.w600,
-              color: Color(0xFF2D2D2D),
-            ),
-          ),
-          content: const Text(
-            'Are you sure you want to log out?',
-            style: TextStyle(color: Color(0xFF666666)),
-          ),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(15)),
+          title: const Text('Logout'),
+          content: const Text('Are you sure you want to log out?'),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(context),
-              child: const Text(
-                'Cancel',
-                style: TextStyle(color: Color(0xFFBBBBBB)),
-              ),
+              child: const Text('Cancel'),
             ),
+
             ElevatedButton(
-              onPressed: () {
-                Navigator.pop(context); // Close dialog
-                Navigator.push(context, MaterialPageRoute(builder: (_) => SignInScreen()));
+              onPressed: () async {
+                Navigator.pop(context);
+
+                SharedPreferences prefs = await SharedPreferences.getInstance();
+
+                // 🔥 Clear only auth-related keys (safer)
+                await prefs.remove('user_id');
+                await prefs.remove('user_name');
+                await prefs.remove('user_email');
+                await prefs.remove('user_phone');
+                await prefs.remove('auth_token');
+                await prefs.remove('user_photo');
+
+                // Google logout
+                await GoogleSignIn().signOut();
+
+                // Navigate to login screen
+                Navigator.pushAndRemoveUntil(
+                  context,
+                  MaterialPageRoute(builder: (_) => const SignInScreen()),
+                      (route) => false,
+                );
+
                 ScaffoldMessenger.of(context).showSnackBar(
                   const SnackBar(
                     content: Text('Logged out successfully'),
@@ -402,16 +421,7 @@ class _MoreOptionsScreenState extends State<MoreOptionsScreen> {
                   ),
                 );
               },
-              style: ElevatedButton.styleFrom(
-                backgroundColor: const Color(0xFFFF69B4),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(10),
-                ),
-              ),
-              child: const Text(
-                'Logout',
-                style: TextStyle(color: Colors.white),
-              ),
+              child: const Text('Logout'),
             ),
           ],
         );
