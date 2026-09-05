@@ -1,52 +1,32 @@
 import 'dart:async';
 import 'dart:convert';
-import 'package:cloud_firestore/cloud_firestore.dart';
+import 'dart:io';
 import 'package:connectivity_plus/connectivity_plus.dart';
-import 'package:firebase_app_check/firebase_app_check.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show PlatformException;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:g_recaptcha_v3/g_recaptcha_v3.dart';
-import 'package:google_api_availability/google_api_availability.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:happy_wedz/Bottombars/HomeScreen.dart';
 import 'package:hive_flutter/adapters.dart';
 import 'package:http/http.dart' as http;
-import 'package:provider/provider.dart' show MultiProvider, ChangeNotifierProvider;
+import 'package:provider/provider.dart'
+    show MultiProvider, ChangeNotifierProvider;
+// Aliased: `Provider` also exists in flutter_riverpod, which is imported above.
+import 'package:provider/provider.dart' as legacy_provider show Provider;
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:sign_in_with_apple/sign_in_with_apple.dart';
-import 'Wishlist/Wishlistscreen.dart';
-import 'package:crypto/crypto.dart';
+import 'package:url_launcher/url_launcher.dart';
 import 'ai_chat_screen/ai_chat_screen.dart';
-import 'guestlist/guestlist.dart';
+import 'authservice.dart';
+import 'core/config/api_config.dart';
+import 'core/core.dart';
 import 'internetconnection.dart';
-import 'dart:io';
-import 'dart:math';
 
-
-// ===============================
-// 🔐 APPLE SIGN-IN HELPERS
-// ===============================
-
-// Generate secure random nonce
-String generateNonce([int length = 32]) {
-  const charset =
-      '0123456789ABCDEFGHIJKLMNOPQRSTUVXYZabcdefghijklmnopqrstuvwxyz-._';
-  final random = Random.secure();
-  return List.generate(
-    length,
-    (_) => charset[random.nextInt(charset.length)],
-  ).join();
-}
-
-// SHA-256 hash for Apple
-String sha256ofString(String input) {
-  final bytes = utf8.encode(input);
-  return sha256.convert(bytes).toString();
-}
-
+/// Root navigator, so the session can tear down every pushed screen the
+/// moment authentication is lost — from anywhere in the app.
+final GlobalKey<NavigatorState> rootNavigatorKey = GlobalKey<NavigatorState>();
 
 
 Future<void> main() async {
@@ -105,31 +85,113 @@ class MyApp extends StatelessWidget {
   Widget build(BuildContext context) {
     return MaterialApp(
       debugShowCheckedModeBanner: false,
-      theme: ThemeData(
-        colorScheme: ColorScheme.fromSeed(seedColor: Colors.deepPurple),
-      ),
+      navigatorKey: rootNavigatorKey,
+      title: 'HappyWedz',
+      theme: AppTheme.light(),
       builder: (context, child) {
-        return Stack(
-          children: [
-            if (child != null) child,
-            const ConnectivityOverlay(), // shows/hides automatically
-          ],
+        // Clamp the OS text scale so accessibility settings can't overflow
+        // fixed-height rows, and keep the connectivity overlay on top.
+        final scaler = MediaQuery.textScalerOf(
+          context,
+        ).clamp(minScaleFactor: 0.9, maxScaleFactor: 1.2);
+
+        return MediaQuery(
+          data: MediaQuery.of(context).copyWith(textScaler: scaler),
+          child: Stack(
+            children: [
+              if (child != null) child,
+              const ConnectivityOverlay(), // shows/hides automatically
+            ],
+          ),
         );
       },
-      home: const AuthCheckScreen(),
+      home: const AuthGate(),
     );
   }
 }
 
-/// ✅ AuthWrapper checks if user is already logged in
-// ✅ AuthWrapper (decides if logged in or not)
-class AuthWrapper extends StatelessWidget {
-  const AuthWrapper({super.key});
+/// The single entry point of the app.
+///
+/// It owns the answer to "is the user signed in?" and rebuilds the whole tree
+/// whenever that changes:
+///
+/// ```
+/// Splash → check session → authenticated ? BottomBars : SignInScreen
+/// ```
+///
+/// Because it sits at the root of the navigator, an unauthenticated user is
+/// never given a protected screen to begin with — there is nothing to reach by
+/// back navigation, deep link or direct push.
+class AuthGate extends StatefulWidget {
+  const AuthGate({super.key});
+
+  @override
+  State<AuthGate> createState() => _AuthGateState();
+}
+
+class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
+  final AuthSession _session = AuthSession.instance;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _session.addListener(_onSessionChanged);
+    _bootstrap();
+  }
+
+  @override
+  void dispose() {
+    _session.removeListener(_onSessionChanged);
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // A token can expire while the app sits in the background.
+    if (state == AppLifecycleState.resumed && _session.isReady) {
+      _session.refresh();
+    }
+  }
+
+  Future<void> _bootstrap() async {
+    // Keep the brand moment on screen for the same beat as before.
+    await Future.wait([
+      _session.refresh(),
+      Future<void>.delayed(const Duration(milliseconds: 600)),
+    ]);
+  }
+
+  /// The gate only rebuilds itself, so anything pushed on top of it has to be
+  /// torn down explicitly — otherwise a protected screen would survive logout
+  /// or a token expiring mid-session.
+  void _onSessionChanged() {
+    if (_session.isAuthenticated) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final navigator = rootNavigatorKey.currentState;
+      if (navigator != null && navigator.canPop()) {
+        navigator.popUntil((route) => route.isFirst);
+      }
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
-    // 🔥 Always start app for everyone (guest or logged in)
-    return const BottomBars();
+    return AnimatedBuilder(
+      animation: _session,
+      builder: (context, _) {
+        if (!_session.isReady) {
+          return const Scaffold(
+            backgroundColor: Colors.white,
+            body: BrandSplash(),
+          );
+        }
+        return _session.isAuthenticated
+            ? const BottomBars()
+            : const SignInScreen();
+      },
+    );
   }
 }
 
@@ -184,52 +246,6 @@ class CountryData {
   ];
 }
 
-class AuthCheckScreen extends StatefulWidget {
-  const AuthCheckScreen({Key? key}) : super(key: key);
-
-  @override
-  _AuthCheckScreenState createState() => _AuthCheckScreenState();
-}
-
-class _AuthCheckScreenState extends State<AuthCheckScreen> {
-
-  @override
-  void initState() {
-    super.initState();
-    checkLogin();
-  }
-
-  Future<void> checkLogin() async {
-    final prefs = await SharedPreferences.getInstance();
-    final token = prefs.getString('auth_token');
-    final userId = prefs.getInt('user_id');
-
-    await Future.delayed(const Duration(milliseconds: 600)); // small splash effect
-
-    if (token != null && userId != null && userId > 0) {
-      // USER IS LOGGED IN → GO TO HOME
-      Navigator.pushReplacement(
-        context,
-        MaterialPageRoute(builder: (_) => const BottomBars()),
-      );
-    } else {
-      // USER NOT LOGGED IN → GO TO SIGN IN
-      Navigator.pushReplacement(
-        context,
-        MaterialPageRoute(builder: (_) => const SignInScreen()),
-      );
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return const Scaffold(
-      body:HomeShimmerOverlay()
-    );
-  }
-}
-
-
 class SignInScreen extends StatefulWidget {
   const SignInScreen({Key? key}) : super(key: key);
 
@@ -238,20 +254,33 @@ class SignInScreen extends StatefulWidget {
 }
 
 class _SignInScreenState extends State<SignInScreen> {
+  /// OAuth **web** client id (`client_type: 3`) from
+  /// `android/app/google-services.json`.
+  ///
+  /// Android only returns a non-null `idToken` when this is supplied — and the
+  /// backend's `/api/user/google-auth` verifies exactly that token, so without
+  /// it every sign-in fails no matter how well Google Sign-In is configured.
+  /// It must stay the *web* client id; an Android client id here makes Play
+  /// Services fail with `ApiException: 10 (DEVELOPER_ERROR)`.
+  static const String _serverClientId =
+      '5404414440-02ttfd1mvhk62e5bubrkcipdjhdrrabv.apps.googleusercontent.com';
+
   final GoogleSignIn _googleSignIn = GoogleSignIn(
     scopes: ['email', 'profile'],
-  
+    serverClientId: _serverClientId,
   );
 
+  /// True while a Google sign-in is in flight — drives the button's loading
+  /// state and blocks duplicate taps.
+  bool _isSigningIn = false;
 
-
-Future<void> fetchAndSaveUserProfile() async {
+  Future<void> fetchAndSaveUserProfile() async {
     final prefs = await SharedPreferences.getInstance();
 
     final userId = prefs.getInt("user_id");
     if (userId == null) return;
 
-    final url = 'https://happywedz.com/api/user/$userId';
+    final url = '${ApiConfig.baseUrl}/api/user/$userId';
 
     try {
       final response = await http.get(Uri.parse(url));
@@ -270,249 +299,355 @@ Future<void> fetchAndSaveUserProfile() async {
           prefs.setString('wedding_date', user['weddingDate'] ?? '');
           prefs.setString('user_photo', user['profileImage'] ?? '');
 
-          print('✅ Profile fetched & saved');
+          debugPrint('✅ Profile fetched & saved');
         }
       }
     } catch (e) {
-      print('❌ Profile fetch error: $e');
+      debugPrint('❌ Profile fetch error: $e');
     }
   }
 
 
-Future<void> _signInWithApple() async {
-  try {
-    print('🍎 Apple Sign-In started');
-
-    final appleCredential = await SignInWithApple.getAppleIDCredential(
-      scopes: [
-        AppleIDAuthorizationScopes.email,
-        AppleIDAuthorizationScopes.fullName,
-      ],
-    );
-
-    print('🍏 Apple credential received');
-    print('👉 userIdentifier: ${appleCredential.userIdentifier}');
-    print('👉 email: ${appleCredential.email}');
-print('🔐 Apple identityToken (JWT):');
-print(appleCredential.identityToken);
 
 
-    if (appleCredential.identityToken == null) {
-      print('❌ identityToken is null');
-      _showSnackBar('Apple login failed');
-      return;
-    }
-
-    print('📡 Sending token to backend...');
-
-    final response = await http.post(
-      Uri.parse('https://happywedz.com/api/user/apple-auth'),
-      headers: {'Content-Type': 'application/json'},
-      body: jsonEncode({
-        "id_token": appleCredential.identityToken,
-      }),
-    );
-
-    print('📨 Backend response status: ${response.statusCode}');
-    print('📨 Backend response body: ${response.body}');
-
-    if (response.statusCode == 200) {
-      final data = jsonDecode(response.body);
-
-      print('✅ Parsed response: $data');
-
-      if (data['success'] == true) {
-        final prefs = await SharedPreferences.getInstance();
-
-        await prefs.setInt('user_id', data['user']['id']);
-        await prefs.setString('auth_token', data['token']);
-        await prefs.setBool('isLoggedIn', true);
-
-	await fetchAndSaveUserProfile();
-
-        print('💾 User data saved locally');
-        print('➡️ Navigating to BottomBars');
-
-        Navigator.pushReplacement(
-          context,
-          MaterialPageRoute(builder: (_) => const BottomBars()),
-        );
-      } else {
-        print('❌ Backend success=false');
-        print('❌ Message: ${data['message']}');
-        _showSnackBar(data['message'] ?? 'Apple login failed');
-      }
-    } else {
-      print('🚨 Server error: ${response.statusCode}');
-      _showSnackBar('Apple server error');
-    }
-  } catch (e, stack) {
-    print('🔥 Apple Sign-In Exception: $e');
-    print(stack);
-    _showSnackBar('Apple Sign-In cancelled or failed');
-  }
-}
 
 
+
+
+
+
+
+
+
+
+
+
+
+  /// The only way into the app.
+  ///
+  /// Signs in with Google, hands the id token to the existing
+  /// `/api/user/google-auth` endpoint, persists the returned session through
+  /// [UserPrefs] and then lets [AuthSession] re-read it — the `AuthGate` swaps
+  /// to the dashboard on its own, so no login route is left on the stack.
   Future<void> _signInWithGoogle() async {
-    print('🟡 Starting Google Sign-In process...');
+    if (_isSigningIn) return; // ignore repeat taps while a sign-in is running
+    setState(() => _isSigningIn = true);
+
     try {
       final GoogleSignInAccount? googleUser = await _googleSignIn.signIn();
-      print('🟢 Google User result: $googleUser');
 
+      // The user backed out of the Google sheet.
       if (googleUser == null) {
         _showSnackBar('Google Sign-In cancelled');
         return;
       }
 
       final GoogleSignInAuthentication googleAuth =
-      await googleUser.authentication;
+          await googleUser.authentication;
+      final String? idToken = googleAuth.idToken;
 
-      print('🌐 Sending POST request to API...');
-      final response = await http.post(
-        Uri.parse('https://happywedz.com/api/user/google-auth'),
-        headers: {'Content-Type': 'application/json'},
-        body: jsonEncode({
-          'email': googleUser.email,
-          'name': googleUser.displayName ?? 'Guest User',
-          'tokenId': googleAuth.idToken ?? '',
-        }),
-      );
-      print('tokenId: ${googleAuth.idToken}');
-      print('🟢 API Response: ${response.statusCode}');
-      if (response.statusCode == 200) {
-        final data = jsonDecode(response.body);
-        if (data['success'] == true) {
-          final user = data['user'];
-          final token = data['token'];
-
-          // ✅ Save data locally
-          final prefs = await SharedPreferences.getInstance();
-          await prefs.setInt('user_id', user['id']);
-          await prefs.setString('user_name', user['name']);
-          await prefs.setString('user_email', user['email']);
-          await prefs.setString('user_phone', user['phone'] ?? '');
-
-          await prefs.setString('auth_token', token);
-          await prefs.setString('user_photo', googleUser.photoUrl ?? '');
-          await prefs.setBool('isLoggedIn', true);
-
-	  await fetchAndSaveUserProfile();
-
-          _showSnackBar('Welcome ${user['name']}');
-          print("user_id: ${user['id']}");
-          Navigator.pushReplacement(
-            context,
-            MaterialPageRoute(builder: (context) => const BottomBars()),
-          );
-        } else {
-          _showSnackBar('Login failed: ${data['message']}');
-        }
-      } else {
-        _showSnackBar('Server Error: ${response.statusCode}');
+      // Google returned an account but no usable credential.
+      if (idToken == null || idToken.isEmpty) {
+        await _googleSignIn.signOut();
+        await _showError(
+          title: 'Sign-in failed',
+          message:
+              "We couldn't verify your Google account. Please try signing in again.",
+        );
+        return;
       }
+
+      final response = await http
+          .post(
+            Uri.parse('${ApiConfig.baseUrl}/api/user/google-auth'),
+            headers: {'Content-Type': 'application/json'},
+            body: jsonEncode({
+              'email': googleUser.email,
+              'name': googleUser.displayName ?? 'HappyWedz User',
+              'tokenId': idToken,
+            }),
+          )
+          .timeout(const Duration(seconds: 30));
+
+      if (response.statusCode != 200) {
+        await _showError(
+          title: AppErrorMessage.titleFor('${response.statusCode}'),
+          message:
+              'We could not sign you in right now (${response.statusCode}). Please try again.',
+        );
+        return;
+      }
+
+      final data = jsonDecode(response.body);
+      if (data is! Map || data['success'] != true) {
+        await _showError(
+          title: 'Sign-in failed',
+          message:
+              (data is Map ? data['message']?.toString() : null) ??
+              'Please try signing in again.',
+        );
+        return;
+      }
+
+      final user = data['user'];
+      final token = data['token']?.toString();
+      final userId = user is Map ? int.tryParse('${user['id']}') : null;
+
+      // Invalid / incomplete authentication response — never persist it.
+      if (user is! Map ||
+          userId == null ||
+          userId <= 0 ||
+          token == null ||
+          token.isEmpty) {
+        await _showError(
+          title: 'Sign-in failed',
+          message:
+              'The sign-in response was incomplete. Please try again in a moment.',
+        );
+        return;
+      }
+
+      // 1️⃣ Persist the session through the existing storage layer.
+      await UserPrefs.saveUser(
+        id: userId,
+        name: (user['name'] ?? googleUser.displayName ?? '').toString(),
+        email: (user['email'] ?? googleUser.email).toString(),
+        token: token,
+        phone: user['phone']?.toString(),
+        photo: googleUser.photoUrl,
+      );
+
+      // 2️⃣ Refresh the authenticated user's profile before the app opens.
+      await fetchAndSaveUserProfile();
+
+      if (mounted) {
+        // Keep the chat session bound to the user who just signed in.
+        legacy_provider.Provider.of<ChatProvider>(
+          context,
+          listen: false,
+        ).setUserId(userId);
+        _showSnackBar('Welcome ${user['name'] ?? ''}'.trim());
+      }
+
+      // 3️⃣ Publish the session — AuthGate rebuilds straight into BottomBars.
+      await AuthSession.instance.refresh();
+    } on SocketException catch (e) {
+      await _showError(
+        title: AppErrorMessage.offlineTitle,
+        message: AppErrorMessage.bodyFor(e),
+      );
+    } on TimeoutException {
+      await _showError(
+        title: AppErrorMessage.timeoutTitle,
+        message: AppErrorMessage.timeoutBody,
+      );
+    } on PlatformException catch (e, stack) {
+      debugPrint('🚨 Google Sign-In platform error: ${e.code} ${e.message}\n$stack');
+
+      // `sign_in_failed … ApiException: 10` is DEVELOPER_ERROR: Play Services
+      // could not match this build to an OAuth client (signing certificate,
+      // package name or client id mismatch). Nothing the user can fix by
+      // retrying, so say so plainly rather than showing a generic failure.
+      final bool misconfigured =
+          e.code == 'sign_in_failed' && '${e.message}'.contains('10:');
+
+      await _showError(
+        title: misconfigured ? 'Sign-in unavailable' : 'Sign-in failed',
+        message: misconfigured
+            ? 'Google Sign-In is not configured for this build of the app. '
+                  'Please update to the latest version or contact support.'
+            : AppErrorMessage.bodyFor(e),
+      );
     } catch (e, stack) {
-      print('🚨 Google Sign-In failed: $e');
-      print(stack);
-      _showSnackBar('Google Sign-In failed: $e');
+      debugPrint('🚨 Google Sign-In failed: $e\n$stack');
+      await _showError(
+        title: AppErrorMessage.titleFor(e),
+        message: AppErrorMessage.bodyFor(e),
+      );
+    } finally {
+      if (mounted) setState(() => _isSigningIn = false);
     }
   }
 
   void _showSnackBar(String message) {
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-      content: Text(message),
-      backgroundColor: const Color(0xFFE91E63),
-    ));
+    if (!mounted) return;
+    AppSnackbar.info(context, message);
+  }
+
+  /// Opens the HappyWedz Vendors app on the Play Store.
+  ///
+  /// Tries the `market:` scheme first so the Play Store app handles it
+  /// directly; falls back to the https listing (browser / Play web) when the
+  /// store app is unavailable, e.g. on a device without Play Services.
+  Future<void> _openVendorApp() async {
+    const packageName = 'com.happy.happy_weds_vendors';
+    final market = Uri.parse('market://details?id=$packageName');
+    final web = Uri.parse(
+      'https://play.google.com/store/apps/details?id=$packageName',
+    );
+
+    try {
+      if (await canLaunchUrl(market)) {
+        final opened = await launchUrl(
+          market,
+          mode: LaunchMode.externalApplication,
+        );
+        if (opened) return;
+      }
+
+      final opened = await launchUrl(
+        web,
+        mode: LaunchMode.externalApplication,
+      );
+      if (!opened) {
+        _showSnackBar('Could not open the Play Store.');
+      }
+    } catch (e) {
+      debugPrint('Could not open vendor app listing: $e');
+      _showSnackBar('Could not open the Play Store.');
+    }
+  }
+
+  /// Error feedback with a one-tap retry, using the shared popup.
+  Future<void> _showError({
+    required String title,
+    required String message,
+  }) async {
+    if (!mounted) return;
+    await ErrorPopup.show(
+      context,
+      title: title,
+      message: message,
+      retryLabel: 'Try Again',
+      // Deferred by a frame so the in-flight attempt finishes releasing the
+      // re-entrancy guard before the retry starts.
+      onRetry: () => WidgetsBinding.instance.addPostFrameCallback(
+        (_) => _signInWithGoogle(),
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
+    final height = MediaQuery.sizeOf(context).height;
+
     return Scaffold(
       body: Container(
-        decoration: const BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-            colors: [
-              Color(0xFFFF69B4),
-              Color(0xFFFFB6C1),
-              Colors.white,
-            ],
-            stops: [0.0, 0.3, 0.6],
-          ),
-        ),
+        decoration: const BoxDecoration(gradient: AppColors.headerGradient),
         child: SafeArea(
-          child: Center(
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 30),
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Text(
-                    'Sign In / Sign Up',
-                    style: GoogleFonts.poppins(
-                      fontSize: 32,
-                      fontWeight: FontWeight.w600,
-                      color: const Color(0xFF424242),
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              return SingleChildScrollView(
+                physics: const ClampingScrollPhysics(),
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(minHeight: constraints.maxHeight),
+                  child: IntrinsicHeight(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: AppSpacing.xxl,
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          SizedBox(height: height * 0.07),
+
+                          // Brand mark
+                          FadeSlideIn(
+                            child: Center(
+                              child: Container(
+                                padding: const EdgeInsets.all(AppSpacing.lg),
+                                decoration: BoxDecoration(
+                                  color: Colors.white,
+                                  shape: BoxShape.circle,
+                                  boxShadow: AppColors.shadowMd,
+                                ),
+                                child: Image.asset(
+                                  'assets/logo.png',
+                                  width: 64,
+                                  height: 64,
+                                  fit: BoxFit.contain,
+                                  errorBuilder: (_, __, ___) => const Icon(
+                                    Icons.favorite_rounded,
+                                    size: 48,
+                                    color: AppColors.primary,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+
+                          const SizedBox(height: AppSpacing.xxl),
+
+                          FadeSlideIn(
+                            delay: const Duration(milliseconds: 60),
+                            child: Column(
+                              children: [
+                                Text(
+                                  'Welcome to HappyWedz',
+                                  textAlign: TextAlign.center,
+                                  style: AppText.display.copyWith(
+                                    color: AppColors.textDark,
+                                    fontSize: height < 700 ? 26 : 30,
+                                  ),
+                                ),
+                                const SizedBox(height: AppSpacing.sm),
+                                Text(
+                                  'Sign in to plan, book and manage your\nbig day — all in one place.',
+                                  textAlign: TextAlign.center,
+                                  style: AppText.bodySm.copyWith(
+                                    color: AppColors.textDark.withValues(
+                                      alpha: 0.75,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+
+                          const Spacer(),
+
+                          // Sign-in card
+                          FadeSlideIn(
+                            delay: const Duration(milliseconds: 120),
+                            child: AppCard(
+                              padding: const EdgeInsets.all(AppSpacing.xl),
+                              radius: AppRadii.xl,
+                              shadow: AppColors.shadowLg,
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  Text(
+                                    'Sign In / Sign Up',
+                                    style: AppText.sectionTitle,
+                                    textAlign: TextAlign.center,
+                                  ),
+                                  const SizedBox(height: AppSpacing.xl),
+                                  _GoogleButton(
+                                    onPressed: _signInWithGoogle,
+                                    isLoading: _isSigningIn,
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+
+                          const SizedBox(height: AppSpacing.lg),
+
+                          PremiumButton.text(
+                            label: 'Looking for a Business Account?',
+                            expanded: true,
+                            onPressed: _openVendorApp,
+                          ),
+
+                          const SizedBox(height: AppSpacing.xl),
+                        ],
+                      ),
                     ),
                   ),
-                  const SizedBox(height: 50),
-                  OutlinedButton.icon(
-                    onPressed: _signInWithGoogle,
-                    style: OutlinedButton.styleFrom(
-                      minimumSize: const Size(double.infinity, 60),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(15),
-                      ),
-                      side: BorderSide(
-                        color: Colors.grey.shade300,
-                        width: 1,
-                      ),
-                      backgroundColor: Colors.white,
-                    ),
-                    icon: Image.network(
-                      'https://cdn-icons-png.flaticon.com/512/2991/2991148.png',
-                      width: 24,
-                      height: 24,
-                    ),
-                    label: Text(
-                      'Continue with Google',
-                      style: GoogleFonts.poppins(
-                        fontSize: 18,
-                        fontWeight: FontWeight.w500,
-                        color: const Color(0xFF424242),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 30),
-                  if (Platform.isIOS) ...[
-  const SizedBox(height: 20),
-  SizedBox(
-    width: double.infinity,
-    height: 60,
-    child: SignInWithAppleButton(
-      style: SignInWithAppleButtonStyle.black,
-      borderRadius: BorderRadius.circular(15),
-      onPressed: _signInWithApple,
-    ),
-  ),
-],
-                  const SizedBox(height: 30),
-                  
-                  TextButton(
-                    onPressed: () {},
-                    child: Text(
-                      'Looking for a Business Account?',
-                      style: GoogleFonts.poppins(
-                        fontSize: 15,
-                        color: const Color(0xFF00ACC1),
-                        fontWeight: FontWeight.w500,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
+                ),
+              );
+            },
           ),
         ),
       ),
@@ -520,6 +655,69 @@ print(appleCredential.identityToken);
   }
 }
 
+/// White Google button matching the platform guidelines, with press feedback.
+class _GoogleButton extends StatelessWidget {
+  const _GoogleButton({required this.onPressed, this.isLoading = false});
+
+  final VoidCallback onPressed;
+
+  /// While true the button shows a spinner and stops accepting taps.
+  final bool isLoading;
+
+  @override
+  Widget build(BuildContext context) {
+    return Pressable(
+      scale: 0.98,
+      onTap: isLoading ? null : onPressed,
+      withRipple: true,
+      borderRadius: AppRadii.rMd,
+      rippleColor: AppColors.primary.withValues(alpha: 0.08),
+      child: Container(
+        height: 54,
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: AppRadii.rMd,
+          border: Border.all(color: AppColors.divider),
+          boxShadow: AppColors.shadowSm,
+        ),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            if (isLoading)
+              const SizedBox(
+                width: 22,
+                height: 22,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2.4,
+                  valueColor: AlwaysStoppedAnimation<Color>(AppColors.primary),
+                ),
+              )
+            else
+              Image.asset(
+                'assets/google.png',
+                width: 22,
+                height: 22,
+                errorBuilder: (_, __, ___) => const Icon(
+                  Icons.g_mobiledata_rounded,
+                  size: 24,
+                  color: AppColors.textDark,
+                ),
+              ),
+            const SizedBox(width: AppSpacing.md),
+            Flexible(
+              child: Text(
+                isLoading ? 'Signing you in…' : 'Continue with Google',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: AppText.button.copyWith(color: AppColors.textDark),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
 
 
 class UserRoleScreen extends StatelessWidget {
@@ -547,7 +745,6 @@ class UserRoleScreen extends StatelessWidget {
               Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                
                   const SizedBox(height: 130),
 
                   // Progress indicator
@@ -633,7 +830,7 @@ class UserRoleScreen extends StatelessWidget {
                   child: Container(
                     padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                     decoration: BoxDecoration(
-                      color: Colors.white.withOpacity(0.9),
+                      color: Colors.white.withValues(alpha: 0.9),
                       borderRadius: BorderRadius.circular(20),
                     ),
                     child: Text(
@@ -671,7 +868,7 @@ class UserRoleScreen extends StatelessWidget {
           borderRadius: BorderRadius.circular(30),
           boxShadow: [
             BoxShadow(
-              color: Colors.black.withOpacity(0.05),
+              color: Colors.black.withValues(alpha: 0.05),
               blurRadius: 10,
               offset: const Offset(0, 4),
             ),
@@ -770,7 +967,7 @@ class _WeddingDateScreenState extends State<WeddingDateScreen> {
                         width: 50,
                         height: 50,
                         decoration: BoxDecoration(
-                          color: Colors.white.withOpacity(0.9),
+                          color: Colors.white.withValues(alpha: 0.9),
                           shape: BoxShape.circle,
                         ),
                         child: const Icon(
@@ -877,7 +1074,7 @@ class _WeddingDateScreenState extends State<WeddingDateScreen> {
                   child: Container(
                     padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                     decoration: BoxDecoration(
-                      color: Colors.white.withOpacity(0.9),
+                      color: Colors.white.withValues(alpha: 0.9),
                       borderRadius: BorderRadius.circular(20), // pill-shaped
                     ),
                     child: Text(
@@ -941,7 +1138,7 @@ class _WeddingCityScreenState extends State<WeddingCityScreen> {
                         width: 50,
                         height: 50,
                         decoration: BoxDecoration(
-                          color: Colors.white.withOpacity(0.9),
+                          color: Colors.white.withValues(alpha: 0.9),
                           shape: BoxShape.circle,
                         ),
                         child: const Icon(
@@ -1014,14 +1211,14 @@ class _WeddingCityScreenState extends State<WeddingCityScreen> {
                   onTap: () {
                     Navigator.pushAndRemoveUntil(
                       context,
-                      MaterialPageRoute(builder: (context) => const BottomBars()),
+                      MaterialPageRoute(builder: (context) => const AuthGate()),
                           (route) => false,
                     );
                   },
                   child: Container(
                     padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                     decoration: BoxDecoration(
-                      color: Colors.white.withOpacity(0.9),
+                      color: Colors.white.withValues(alpha: 0.9),
                       borderRadius: BorderRadius.circular(20), // pill-shaped for text
                     ),
                     child: Text(
@@ -1055,7 +1252,7 @@ class _WeddingCityScreenState extends State<WeddingCityScreen> {
         Future.delayed(const Duration(milliseconds: 100), () {
           Navigator.pushAndRemoveUntil(
             context,
-            MaterialPageRoute(builder: (context) => const BottomBars()),
+            MaterialPageRoute(builder: (context) => const AuthGate()),
                 (route) => false,
           );
         });
@@ -1067,7 +1264,7 @@ class _WeddingCityScreenState extends State<WeddingCityScreen> {
           borderRadius: BorderRadius.circular(30),
           boxShadow: [
             BoxShadow(
-              color: Colors.black.withOpacity(0.05),
+              color: Colors.black.withValues(alpha: 0.05),
               blurRadius: 10,
               offset: const Offset(0, 4),
             ),
@@ -1099,23 +1296,32 @@ class _WeddingCityScreenState extends State<WeddingCityScreen> {
 
 
 
-// 👇 Don't import signin_screen.dart since it's already in main.dart
-
+/// Re-checks the stored session before a protected action runs.
+///
+/// The app is gated at the root by [AuthGate], so this is a second line of
+/// defence for tokens that expire while the user is inside the app: when the
+/// session is gone, [AuthSession] notifies the gate, which tears the stack
+/// down and shows the login screen. Callers only need the boolean.
 Future<bool> ensureLoggedIn(BuildContext context) async {
-  final prefs = await SharedPreferences.getInstance();
-  final token = prefs.getString('auth_token');
+  return AuthSession.instance.refresh();
+}
 
-  if (token != null && token.isNotEmpty) {
-    return true; // ✅ already logged in
+/// Logout entry point used everywhere: clears the session, then unwinds the
+/// navigator so no protected screen is left behind [AuthGate].
+Future<void> signOutToLogin(BuildContext context) async {
+  // AUDIT FIX (async context): the navigator was resolved *after* the await,
+  // and `Navigator.maybeOf(context)` on a context whose element has since been
+  // unmounted throws. Capturing it first means the fallback is looked up while
+  // the caller's context is still guaranteed valid; `rootNavigatorKey` is a
+  // GlobalKey and stays safe to read at any time.
+  final NavigatorState? fallback = Navigator.maybeOf(context);
+
+  await AuthSession.instance.signOut();
+
+  final navigator = rootNavigatorKey.currentState ?? fallback;
+  if (navigator != null && navigator.mounted && navigator.canPop()) {
+    navigator.popUntil((route) => route.isFirst);
   }
-
-  // 🚫 not logged in → go to SignInScreen (which is defined below in main.dart)
-  final result = await Navigator.push(
-    context,
-    MaterialPageRoute(builder: (_) => const SignInScreen()),
-  );
-
-  return result == true; // ✅ if login succeeded
 }
 
 
@@ -1132,7 +1338,7 @@ class _SplashScreenState extends State<SplashScreen> {
     Future.delayed(const Duration(seconds: 5), () {
       Navigator.pushReplacement(
         context,
-        MaterialPageRoute(builder: (context) => const BottomBars()),
+        MaterialPageRoute(builder: (context) => const AuthGate()),
       );
     });
   }
@@ -1238,10 +1444,7 @@ class _SplashScreenState extends State<SplashScreen> {
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Image.network(
-                    'https://firebasestorage.googleapis.com/v0/b/codeless-app.appspot.com/o/projects%2F0S6hNdKIozJ1iLSN3vLs%2Fc1b3759a213819470729c75cb198cc23ca254ad4image%204.png?alt=media&token=3f5e24ec-7683-4afe-94ee-f747b85c49b4',
-                    height: screenHeight * 0.08,
-                  ),
+                  NetworkImageWidget(url: 'https://firebasestorage.googleapis.com/v0/b/codeless-app.appspot.com/o/projects%2F0S6hNdKIozJ1iLSN3vLs%2Fc1b3759a213819470729c75cb198cc23ca254ad4image%204.png?alt=media&token=3f5e24ec-7683-4afe-94ee-f747b85c49b4', height: screenHeight * 0.08),
                   const SizedBox(height: 12),
                   Text(
                     "We want to make your\nwedding planning\nprocess super easy!",
@@ -1282,12 +1485,7 @@ class _SplashScreenState extends State<SplashScreen> {
       angle: angle,
       child: ClipRRect(
         borderRadius: BorderRadius.circular(16),
-        child: Image.network(
-          url,
-          width: width,
-          height: height,
-          fit: BoxFit.cover,
-        ),
+        child: NetworkImageWidget(url: url, width: width, height: height, fit: BoxFit.cover),
       ),
     );
   }
@@ -1310,7 +1508,7 @@ class _TravelPromoScreenState extends State<TravelPromoScreen> {
     Timer(Duration(seconds: 2), () {
       Navigator.pushReplacement(
         context,
-        MaterialPageRoute(builder: (context) => BottomBars()), // replace with your screen
+        MaterialPageRoute(builder: (context) => const AuthGate()), // replace with your screen
       );
     });
   }
@@ -1414,8 +1612,6 @@ class _TravelPromoScreenState extends State<TravelPromoScreen> {
     );
   }
 }
-
-
 
 class MakeMyTripHomePage extends StatelessWidget {
   const MakeMyTripHomePage({Key? key}) : super(key: key);
@@ -1686,7 +1882,7 @@ class MakeMyTripHomePage extends StatelessWidget {
         borderRadius: BorderRadius.circular(borderRadius),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withOpacity(0.1),
+            color: Colors.black.withValues(alpha: 0.1),
             blurRadius: 10,
             offset: const Offset(0, 4),
           ),
@@ -1708,7 +1904,7 @@ class MakeMyTripHomePage extends StatelessWidget {
           child: Center(
             child: Icon(
               Icons.location_on,
-              color: Colors.white.withOpacity(0.7),
+              color: Colors.white.withValues(alpha: 0.7),
               size: 40,
             ),
           ),
@@ -1718,779 +1914,16 @@ class MakeMyTripHomePage extends StatelessWidget {
   }
 }
 
-
+/// Thin wrapper kept for call sites — [AuthSession] owns the actual rules so
+/// expiry and logout can't diverge between here and the gate.
 class AuthUtils {
-  static const int tokenExpiryDays = 2;
+  static const int tokenExpiryDays = AuthSession.tokenExpiryDays;
 
-  // Check if token expired
+  /// True when there is no usable session (missing, invalid or expired token).
   static Future<bool> isTokenExpired() async {
-    final prefs = await SharedPreferences.getInstance();
-    final savedAt = prefs.getString('token_saved_at');
-
-    if (savedAt == null) return true; // No token saved
-
-    final savedTime = DateTime.parse(savedAt);
-    final now = DateTime.now();
-
-    final difference = now.difference(savedTime).inDays;
-
-    return difference >= tokenExpiryDays;
+    return !await AuthSession.instance.refresh();
   }
 
   // Logout function
-  static Future<void> logout() async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.clear();
-  }
+  static Future<void> logout() => AuthSession.instance.signOut();
 }
-
-// Main app widget
-
-
-//
-// class SplashScreen extends StatefulWidget {
-//   const SplashScreen({super.key});
-//
-//   @override
-//   State<SplashScreen> createState() => _SplashScreenState();
-// }
-//
-// class _SplashScreenState extends State<SplashScreen> {
-//
-//   void initState() {
-//     super.initState();
-//     Future.delayed(const Duration(seconds: 5), () {
-//       Navigator.pushReplacement(
-//         context,
-//         MaterialPageRoute(builder: (context) => const SplashScreen2()),
-//       );
-//     });
-//   }
-//
-//   @override
-//   Widget build(BuildContext context) {
-//     final screenWidth = MediaQuery.of(context).size.width;
-//     final screenHeight = MediaQuery.of(context).size.height;
-//
-//     return Scaffold(
-//       body: Container(
-//         width: screenWidth,
-//         height: screenHeight,
-//         decoration: const BoxDecoration(
-//           color: Color(0xFFE83580),
-//         ),
-//         child: Stack(
-//           clipBehavior: Clip.none,
-//           children: [
-//             // Center logo
-//             Positioned(
-//               left: screenWidth * 0.26,
-//               top: screenHeight * 0.33,
-//               child: Image.network(
-//                 'https://firebasestorage.googleapis.com/v0/b/codeless-app.appspot.com/o/projects%2F0S6hNdKIozJ1iLSN3vLs%2Fc1b3759a213819470729c75cb198cc23ca254ad4image%204.png?alt=media&token=3f5e24ec-7683-4afe-94ee-f747b85c49b4',
-//                 width: screenWidth * 0.5,
-//                 height: screenWidth * 0.5,
-//                 fit: BoxFit.cover,
-//               ),
-//             ),
-//
-//             // Top-left image
-//             Positioned(
-//               left: 0,
-//               top: screenHeight * 0.1,
-//               child: ClipRRect(
-//                 borderRadius: BorderRadius.circular(20),
-//                 child: Image.network(
-//                   'https://firebasestorage.googleapis.com/v0/b/codeless-app.appspot.com/o/projects%2F0S6hNdKIozJ1iLSN3vLs%2F3320dd2b76b74cf8a9f7aae754140bf4d9c7e3a0Rectangle%2012.png?alt=media&token=1939ca1e-2736-4229-9a01-8672ef867f55',
-//                   width: screenWidth * 0.23,
-//                   height: screenHeight * 0.15,
-//                   fit: BoxFit.cover,
-//                 ),
-//               ),
-//             ),
-//
-//             // Top-center left
-//             Positioned(
-//               left: screenWidth * 0.18,
-//               top: screenHeight * 0.065,
-//               child: Container(
-//                 width: screenWidth * 0.28,
-//                 height: screenHeight * 0.17,
-//                 decoration: BoxDecoration(
-//                   image: const DecorationImage(
-//                     image: NetworkImage(
-//                       'https://firebasestorage.googleapis.com/v0/b/codeless-app.appspot.com/o/projects%2F0S6hNdKIozJ1iLSN3vLs%2F9c1e472683db909626bf6f5ae08a18d7fefd155bRectangle%2013.png?alt=media&token=f2bcafb7-30c5-440b-8212-1e5aea6420bc',
-//                     ),
-//                     fit: BoxFit.cover,
-//                   ),
-//                   border: Border.all(width: 3, color: Colors.white),
-//                   borderRadius: BorderRadius.circular(20),
-//                 ),
-//               ),
-//             ),
-//
-//             // Top-center right
-//             Positioned(
-//               left: screenWidth * 0.49,
-//               top: screenHeight * 0.075,
-//               child: ClipRRect(
-//                 borderRadius: BorderRadius.circular(20),
-//                 child: Image.network(
-//                   'https://firebasestorage.googleapis.com/v0/b/codeless-app.appspot.com/o/projects%2F0S6hNdKIozJ1iLSN3vLs%2F4855dbc515174bb64ccc4415740197965630aa87Rectangle%2014.png?alt=media&token=aae6fe19-6c3c-4a5d-b74a-fc9e578c5f79',
-//                   width: screenWidth * 0.31,
-//                   height: screenHeight * 0.18,
-//                   fit: BoxFit.cover,
-//                 ),
-//               ),
-//             ),
-//
-//             // Top-right
-//             Positioned(
-//               left: screenWidth * 0.66,
-//               top: screenHeight * 0.07,
-//               child: Container(
-//                 width: screenWidth * 0.28,
-//                 height: screenHeight * 0.17,
-//                 decoration: BoxDecoration(
-//                   image: const DecorationImage(
-//                     image: NetworkImage(
-//                       'https://firebasestorage.googleapis.com/v0/b/codeless-app.appspot.com/o/projects%2F0S6hNdKIozJ1iLSN3vLs%2F16f94e39e234e6b289ab14b5e39c8bf7094fe42bRectangle%2015.png?alt=media&token=3b85bdf7-465a-4a11-b63b-1b87c4d73c0b',
-//                     ),
-//                     fit: BoxFit.cover,
-//                   ),
-//                   border: Border.all(width: 3, color: Colors.white),
-//                   borderRadius: BorderRadius.circular(20),
-//                 ),
-//               ),
-//             ),
-//
-//             // Bottom-left small
-//             Positioned(
-//               left: -screenWidth * 0.03,
-//               top: screenHeight * 0.77,
-//               child: ClipRRect(
-//                 borderRadius: BorderRadius.circular(20),
-//                 child: Image.network(
-//                   'https://firebasestorage.googleapis.com/v0/b/codeless-app.appspot.com/o/projects%2F0S6hNdKIozJ1iLSN3vLs%2F3320dd2b76b74cf8a9f7aae754140bf4d9c7e3a0Rectangle%2016.png?alt=media&token=78af332f-b3a8-46ab-b567-67e6356d11bf',
-//                   width: screenWidth * 0.28,
-//                   height: screenHeight * 0.16,
-//                   fit: BoxFit.cover,
-//                 ),
-//               ),
-//             ),
-//
-//             // Bottom-center left
-//             Positioned(
-//               left: screenWidth * 0.17,
-//               top: screenHeight * 0.74,
-//               child: Container(
-//                 width: screenWidth * 0.29,
-//                 height: screenHeight * 0.17,
-//                 decoration: BoxDecoration(
-//                   image: const DecorationImage(
-//                     image: NetworkImage(
-//                       'https://firebasestorage.googleapis.com/v0/b/codeless-app.appspot.com/o/projects%2F0S6hNdKIozJ1iLSN3vLs%2F2289effba6425753bdc3f31d0c8ad1733a49f17cRectangle%2017.png?alt=media&token=da23ed98-6571-412f-b82a-c48ef0e1a16a',
-//                     ),
-//                     fit: BoxFit.cover,
-//                   ),
-//                   border: Border.all(width: 3, color: Colors.white),
-//                   borderRadius: BorderRadius.circular(20),
-//                 ),
-//               ),
-//             ),
-//
-//             // Bottom-center right
-//             Positioned(
-//               left: screenWidth * 0.5,
-//               top: screenHeight * 0.75,
-//               child: ClipRRect(
-//                 borderRadius: BorderRadius.circular(20),
-//                 child: Image.network(
-//                   'https://firebasestorage.googleapis.com/v0/b/codeless-app.appspot.com/o/projects%2F0S6hNdKIozJ1iLSN3vLs%2Fdd166484d026f1e3e0d9d5d7393243d6ec850f54Rectangle%2018.png?alt=media&token=b77dc731-8674-4a1e-a093-75d5a5ef205b',
-//                   width: screenWidth * 0.28,
-//                   height: screenHeight * 0.16,
-//                   fit: BoxFit.cover,
-//                 ),
-//               ),
-//             ),
-//
-//             // Bottom-right
-//             Positioned(
-//               left: screenWidth * 0.71,
-//               top: screenHeight * 0.75,
-//               child: Container(
-//                 width: screenWidth * 0.28,
-//                 height: screenHeight * 0.17,
-//                 decoration: BoxDecoration(
-//                   image: const DecorationImage(
-//                     image: NetworkImage(
-//                       'https://firebasestorage.googleapis.com/v0/b/codeless-app.appspot.com/o/projects%2F0S6hNdKIozJ1iLSN3vLs%2F16f94e39e234e6b289ab14b5e39c8bf7094fe42bRectangle%2019.png?alt=media&token=b9d064e0-e6bd-42e2-9a86-d043e0e4cdc4',
-//                     ),
-//                     fit: BoxFit.cover,
-//                   ),
-//                   border: Border.all(width: 3, color: Colors.white),
-//                   borderRadius: BorderRadius.circular(20),
-//                 ),
-//               ),
-//             ),
-//           ],
-//         ),
-//       ),
-//     );
-//   }
-// }
-//
-//
-//
-//
-// //
-// //
-// //
-// // class SplashScreen2 extends StatelessWidget {
-// //   const SplashScreen2({super.key});
-// //
-// //   @override
-// //   Widget build(BuildContext context) {
-// //     return Scaffold(
-// //       body: Container(
-// //         width: MediaQuery.of(context).size.width,
-// //         height: MediaQuery.of(context).size.height,
-// //         clipBehavior: Clip.hardEdge,
-// //         decoration: BoxDecoration(
-// //           color: const Color(0xFFE83580),
-// //           border: Border.all(),
-// //         ),
-// //         child: Stack(
-// //           clipBehavior: Clip.none,
-// //           children: [
-// //             Positioned(
-// //               left: -11,
-// //               top: 715,
-// //               child: ClipRRect(
-// //                 borderRadius: BorderRadius.circular(20),
-// //                 child: Image.network(
-// //                   'https://firebasestorage.googleapis.com/v0/b/codeless-app.appspot.com/o/projects%2F0S6hNdKIozJ1iLSN3vLs%2F6f737faf306ed62da03bc66b0dbea6022f58d4a4Rectangle%2016.png?alt=media&token=76e1709c-6424-437d-93bb-d4bc580125d5',
-// //                   width: 123,
-// //                   height: 147,
-// //                   fit: BoxFit.none,
-// //                   alignment: const Alignment(0.232, 0),
-// //                   scale: 21.008,
-// //                 ),
-// //               ),
-// //             ),
-// //             Positioned(
-// //               left: 0,
-// //               top: 94,
-// //               child: ClipRRect(
-// //                 borderRadius: BorderRadius.circular(20),
-// //                 child: Image.network(
-// //                   'https://firebasestorage.googleapis.com/v0/b/codeless-app.appspot.com/o/projects%2F0S6hNdKIozJ1iLSN3vLs%2F3320dd2b76b74cf8a9f7aae754140bf4d9c7e3a0Rectangle%2020.png?alt=media&token=3cfc6340-4ff8-4c13-b2b3-7df89845769c',
-// //                   width: 100,
-// //                   height: 130,
-// //                   fit: BoxFit.cover,
-// //                 ),
-// //               ),
-// //             ),
-// //             Positioned(
-// //               left: 76,
-// //               top: 61,
-// //               child: Container(
-// //                 width: 119,
-// //                 height: 144,
-// //                 decoration: BoxDecoration(
-// //                   image: const DecorationImage(
-// //                     image: NetworkImage(
-// //                       'https://firebasestorage.googleapis.com/v0/b/codeless-app.appspot.com/o/projects%2F0S6hNdKIozJ1iLSN3vLs%2F9c1e472683db909626bf6f5ae08a18d7fefd155bRectangle%2021.png?alt=media&token=319f7637-14a6-4a06-afd5-7b754ef63582',
-// //                     ),
-// //                     fit: BoxFit.cover,
-// //                   ),
-// //                   border: Border.all(width: 3, color: Colors.white),
-// //                   borderRadius: BorderRadius.circular(20),
-// //                 ),
-// //               ),
-// //             ),
-// //             Positioned(
-// //               left: 209,
-// //               top: 71,
-// //               child: ClipRRect(
-// //                 borderRadius: BorderRadius.circular(20),
-// //                 child: Image.network(
-// //                   'https://firebasestorage.googleapis.com/v0/b/codeless-app.appspot.com/o/projects%2F0S6hNdKIozJ1iLSN3vLs%2F4855dbc515174bb64ccc4415740197965630aa87Rectangle%2022.png?alt=media&token=4c27d685-7c86-4bee-b16b-32de454456a6',
-// //                   width: 132,
-// //                   height: 153,
-// //                   fit: BoxFit.cover,
-// //                 ),
-// //               ),
-// //             ),
-// //             Positioned(
-// //               left: 285,
-// //               top: 66,
-// //               child: Container(
-// //                 width: 119,
-// //                 height: 144,
-// //                 decoration: BoxDecoration(
-// //                   image: const DecorationImage(
-// //                     image: NetworkImage(
-// //                       'https://firebasestorage.googleapis.com/v0/b/codeless-app.appspot.com/o/projects%2F0S6hNdKIozJ1iLSN3vLs%2F16f94e39e234e6b289ab14b5e39c8bf7094fe42bRectangle%2023.png?alt=media&token=bce49bb4-4daa-4242-a0dc-aa1d66dcf4b9',
-// //                     ),
-// //                     fit: BoxFit.cover,
-// //                   ),
-// //                   border: Border.all(width: 3, color: Colors.white),
-// //                   borderRadius: BorderRadius.circular(20),
-// //                 ),
-// //               ),
-// //             ),
-// //             Positioned(
-// //               left: 73,
-// //               top: 689,
-// //               child: Container(
-// //                 width: 125,
-// //                 height: 148,
-// //                 decoration: BoxDecoration(
-// //                   image: const DecorationImage(
-// //                     image: NetworkImage(
-// //                       'https://firebasestorage.googleapis.com/v0/b/codeless-app.appspot.com/o/projects%2F0S6hNdKIozJ1iLSN3vLs%2F2289effba6425753bdc3f31d0c8ad1733a49f17cRectangle%2025.png?alt=media&token=b99d4f7d-01ba-4ee6-bb6f-235ba45c7a41',
-// //                     ),
-// //                     fit: BoxFit.cover,
-// //                   ),
-// //                   border: Border.all(width: 3, color: Colors.white),
-// //                   borderRadius: BorderRadius.circular(20),
-// //                 ),
-// //               ),
-// //             ),
-// //             Positioned(
-// //               left: 215,
-// //               top: 698,
-// //               child: ClipRRect(
-// //                 borderRadius: BorderRadius.circular(20),
-// //                 child: Image.network(
-// //                   'https://firebasestorage.googleapis.com/v0/b/codeless-app.appspot.com/o/projects%2F0S6hNdKIozJ1iLSN3vLs%2Fdd166484d026f1e3e0d9d5d7393243d6ec850f54Rectangle%2026.png?alt=media&token=e342464e-5c61-45af-8369-5bdc5cec8cab',
-// //                   width: 121,
-// //                   height: 145,
-// //                   fit: BoxFit.none,
-// //                   alignment: const Alignment(0.139, 0),
-// //                   scale: 11.108,
-// //                 ),
-// //               ),
-// //             ),
-// //             Positioned(
-// //               left: 305,
-// //               top: 696,
-// //               child: Container(
-// //                 width: 119,
-// //                 height: 144,
-// //                 decoration: BoxDecoration(
-// //                   image: const DecorationImage(
-// //                     image: NetworkImage(
-// //                       'https://firebasestorage.googleapis.com/v0/b/codeless-app.appspot.com/o/projects%2F0S6hNdKIozJ1iLSN3vLs%2F16f94e39e234e6b289ab14b5e39c8bf7094fe42bRectangle%2027.png?alt=media&token=cb23d679-90b2-4c26-b715-88044ce32579',
-// //                     ),
-// //                     fit: BoxFit.cover,
-// //                   ),
-// //                   border: Border.all(width: 3, color: Colors.white),
-// //                   borderRadius: BorderRadius.circular(20),
-// //                 ),
-// //               ),
-// //             ),
-// //             Positioned(
-// //               left: 32,
-// //               top: 552,
-// //               child: SizedBox(
-// //                 width: 365,
-// //                 child: Text(
-// //                   'Wedding Photographers in India | Bridal Makeup Artists in India | Wedding Cards in India | Wedding Venues in India',
-// //                   style: GoogleFonts.inter(
-// //                     color: Colors.white,
-// //                     fontSize: 10,
-// //                     fontWeight: FontWeight.w300,
-// //                   ),
-// //                 ),
-// //               ),
-// //             ),
-// //             Positioned(
-// //               left: 40,
-// //               top: 394,
-// //               child: SizedBox(
-// //                 width: 367,
-// //                 child: Text(
-// //                   'We want to make your wedding planning process super easy!',
-// //                   style: GoogleFonts.poltawskiNowy(
-// //                     fontSize: 33,
-// //                     fontWeight: FontWeight.bold,
-// //                   ),
-// //                 ),
-// //               ),
-// //             ),
-// //             Positioned(
-// //               left: 151,
-// //               top: 264,
-// //               child: Image.network(
-// //                 'https://firebasestorage.googleapis.com/v0/b/codeless-app.appspot.com/o/projects%2F0S6hNdKIozJ1iLSN3vLs%2Fc1b3759a213819470729c75cb198cc23ca254ad4image%204.png?alt=media&token=48c623f1-9e0b-4a9f-aa34-a5c4e959624a',
-// //                 width: 128,
-// //                 height: 128,
-// //                 fit: BoxFit.cover,
-// //               ),
-// //             ),
-// //           ],
-// //         ),
-// //       ),
-// //     );
-// //   }
-// // }
-//
-//
-//
-// class SplashScreen2 extends StatefulWidget {
-//   const SplashScreen2({super.key});
-//
-//   @override
-//   State<SplashScreen2> createState() => _SplashScreen2State();
-// }
-//
-// class _SplashScreen2State extends State<SplashScreen2> {
-//   @override
-//   void initState() {
-//     super.initState();
-//     Future.delayed(const Duration(seconds: 5), () {
-//       Navigator.pushReplacement(
-//         context,
-//         MaterialPageRoute(builder: (context) => const SplashScreen2()),
-//       );
-//     });
-//   }
-//
-//   @override
-//   Widget build(BuildContext context) {
-//     final screenWidth = MediaQuery.of(context).size.width;
-//     final screenHeight = MediaQuery.of(context).size.height;
-//
-//     return Scaffold(
-//       body: Container(
-//         width: screenWidth,
-//         height: screenHeight,
-//         decoration: const BoxDecoration(
-//           color: Color(0xFFE83580),
-//         ),
-//         child: Stack(
-//           clipBehavior: Clip.none,
-//           children: [
-//             /// ---------------------------
-//             /// Center logo
-//             /// ---------------------------
-//             Positioned(
-//               left: screenWidth * 0.26,
-//               top: screenHeight * 0.33,
-//               child: Image.network(
-//                 'https://firebasestorage.googleapis.com/v0/b/codeless-app.appspot.com/o/projects%2F0S6hNdKIozJ1iLSN3vLs%2Fc1b3759a213819470729c75cb198cc23ca254ad4image%204.png?alt=media&token=3f5e24ec-7683-4afe-94ee-f747b85c49b4',
-//                 width: screenWidth * 0.5,
-//                 height: screenWidth * 0.5,
-//                 fit: BoxFit.cover,
-//               ),
-//             ),
-//
-//             /// ---------------------------
-//             /// Top-left image
-//             /// ---------------------------
-//             Positioned(
-//               left: 0,
-//               top: screenHeight * 0.1,
-//               child: ClipRRect(
-//                 borderRadius: BorderRadius.circular(20),
-//                 child: Image.network(
-//                   'https://firebasestorage.googleapis.com/v0/b/codeless-app.appspot.com/o/projects%2F0S6hNdKIozJ1iLSN3vLs%2F3320dd2b76b74cf8a9f7aae754140bf4d9c7e3a0Rectangle%2012.png?alt=media&token=1939ca1e-2736-4229-9a01-8672ef867f55',
-//                   width: screenWidth * 0.23,
-//                   height: screenHeight * 0.15,
-//                   fit: BoxFit.cover,
-//                 ),
-//               ),
-//             ),
-//
-//             /// ---------------------------
-//             /// Top-center left
-//             /// ---------------------------
-//             Positioned(
-//               left: screenWidth * 0.18,
-//               top: screenHeight * 0.065,
-//               child: Container(
-//                 width: screenWidth * 0.28,
-//                 height: screenHeight * 0.17,
-//                 decoration: BoxDecoration(
-//                   image: const DecorationImage(
-//                     image: NetworkImage(
-//                       'https://firebasestorage.googleapis.com/v0/b/codeless-app.appspot.com/o/projects%2F0S6hNdKIozJ1iLSN3vLs%2F9c1e472683db909626bf6f5ae08a18d7fefd155bRectangle%2013.png?alt=media&token=f2bcafb7-30c5-440b-8212-1e5aea6420bc',
-//                     ),
-//                     fit: BoxFit.cover,
-//                   ),
-//                   border: Border.all(width: 3, color: Colors.white),
-//                   borderRadius: BorderRadius.circular(20),
-//                 ),
-//               ),
-//             ),
-//
-//             /// ---------------------------
-//             /// Top-center right
-//             /// ---------------------------
-//             Positioned(
-//               left: screenWidth * 0.49,
-//               top: screenHeight * 0.075,
-//               child: ClipRRect(
-//                 borderRadius: BorderRadius.circular(20),
-//                 child: Image.network(
-//                   'https://firebasestorage.googleapis.com/v0/b/codeless-app.appspot.com/o/projects%2F0S6hNdKIozJ1iLSN3vLs%2F4855dbc515174bb64ccc4415740197965630aa87Rectangle%2014.png?alt=media&token=aae6fe19-6c3c-4a5d-b74a-fc9e578c5f79',
-//                   width: screenWidth * 0.31,
-//                   height: screenHeight * 0.18,
-//                   fit: BoxFit.cover,
-//                 ),
-//               ),
-//             ),
-//
-//             /// ---------------------------
-//             /// Top-right
-//             /// ---------------------------
-//             Positioned(
-//               left: screenWidth * 0.66,
-//               top: screenHeight * 0.07,
-//               child: Container(
-//                 width: screenWidth * 0.28,
-//                 height: screenHeight * 0.17,
-//                 decoration: BoxDecoration(
-//                   image: const DecorationImage(
-//                     image: NetworkImage(
-//                       'https://firebasestorage.googleapis.com/v0/b/codeless-app.appspot.com/o/projects%2F0S6hNdKIozJ1iLSN3vLs%2F16f94e39e234e6b289ab14b5e39c8bf7094fe42bRectangle%2015.png?alt=media&token=3b85bdf7-465a-4a11-b63b-1b87c4d73c0b',
-//                     ),
-//                     fit: BoxFit.cover,
-//                   ),
-//                   border: Border.all(width: 3, color: Colors.white),
-//                   borderRadius: BorderRadius.circular(20),
-//                 ),
-//               ),
-//             ),
-//
-//             /// ---------------------------
-//             /// Bottom-left small
-//             /// ---------------------------
-//             Positioned(
-//               left: -screenWidth * 0.03,
-//               top: screenHeight * 0.77,
-//               child: ClipRRect(
-//                 borderRadius: BorderRadius.circular(20),
-//                 child: Image.network(
-//                   'https://firebasestorage.googleapis.com/v0/b/codeless-app.appspot.com/o/projects%2F0S6hNdKIozJ1iLSN3vLs%2F3320dd2b76b74cf8a9f7aae754140bf4d9c7e3a0Rectangle%2016.png?alt=media&token=78af332f-b3a8-46ab-b567-67e6356d11bf',
-//                   width: screenWidth * 0.28,
-//                   height: screenHeight * 0.16,
-//                   fit: BoxFit.cover,
-//                 ),
-//               ),
-//             ),
-//
-//             /// ---------------------------
-//             /// Bottom-center left
-//             /// ---------------------------
-//             Positioned(
-//               left: screenWidth * 0.17,
-//               top: screenHeight * 0.74,
-//               child: Container(
-//                 width: screenWidth * 0.29,
-//                 height: screenHeight * 0.17,
-//                 decoration: BoxDecoration(
-//                   image: const DecorationImage(
-//                     image: NetworkImage(
-//                       'https://firebasestorage.googleapis.com/v0/b/codeless-app.appspot.com/o/projects%2F0S6hNdKIozJ1iLSN3vLs%2F2289effba6425753bdc3f31d0c8ad1733a49f17cRectangle%2017.png?alt=media&token=da23ed98-6571-412f-b82a-c48ef0e1a16a',
-//                     ),
-//                     fit: BoxFit.cover,
-//                   ),
-//                   border: Border.all(width: 3, color: Colors.white),
-//                   borderRadius: BorderRadius.circular(20),
-//                 ),
-//               ),
-//             ),
-//
-//             /// ---------------------------
-//             /// Bottom-center right
-//             /// ---------------------------
-//             Positioned(
-//               left: screenWidth * 0.5,
-//               top: screenHeight * 0.75,
-//               child: ClipRRect(
-//                 borderRadius: BorderRadius.circular(20),
-//                 child: Image.network(
-//                   'https://firebasestorage.googleapis.com/v0/b/codeless-app.appspot.com/o/projects%2F0S6hNdKIozJ1iLSN3vLs%2Fdd166484d026f1e3e0d9d5d7393243d6ec850f54Rectangle%2018.png?alt=media&token=b77dc731-8674-4a1e-a093-75d5a5ef205b',
-//                   width: screenWidth * 0.28,
-//                   height: screenHeight * 0.16,
-//                   fit: BoxFit.cover,
-//                 ),
-//               ),
-//             ),
-//
-//             /// ---------------------------
-//             /// Bottom-right
-//             /// ---------------------------
-//             Positioned(
-//               left: screenWidth * 0.71,
-//               top: screenHeight * 0.75,
-//               child: Container(
-//                 width: screenWidth * 0.28,
-//                 height: screenHeight * 0.17,
-//                 decoration: BoxDecoration(
-//                   image: const DecorationImage(
-//                     image: NetworkImage(
-//                       'https://firebasestorage.googleapis.com/v0/b/codeless-app.appspot.com/o/projects%2F0S6hNdKIozJ1iLSN3vLs%2F16f94e39e234e6b289ab14b5e39c8bf7094fe42bRectangle%2019.png?alt=media&token=b9d064e0-e6bd-42e2-9a86-d043e0e4cdc4',
-//                     ),
-//                     fit: BoxFit.cover,
-//                   ),
-//                   border: Border.all(width: 3, color: Colors.white),
-//                   borderRadius: BorderRadius.circular(20),
-//                 ),
-//               ),
-//             ),
-//
-//             /// ---------------------------
-//             /// Main Heading Text
-//             /// ---------------------------
-//             Positioned(
-//               left: screenWidth * 0.1,
-//               top: screenHeight * 0.55,
-//               child: SizedBox(
-//                 width: screenWidth * 0.8,
-//                 child: Text(
-//                   "We want to make your wedding\nplanning process super easy!",
-//                   textAlign: TextAlign.center,
-//                   style: GoogleFonts.poppins(
-//                     fontSize: screenWidth * 0.05,
-//                     fontWeight: FontWeight.bold,
-//                     color: Colors.white,
-//                   ),
-//                 ),
-//               ),
-//             ),
-//
-//             /// ---------------------------
-//             /// Bottom Info Text
-//             /// ---------------------------
-//             Positioned(
-//               left: screenWidth * 0.08,
-//               bottom: screenHeight * 0.30,
-//               child: SizedBox(
-//                 width: screenWidth * 0.85,
-//                 child: Text(
-//                   "Wedding Photographers in India | \nBridal Makeup Artists in India | \nWedding Cards in India | \nWedding Venues in India",
-//                   textAlign: TextAlign.center,
-//                   style: GoogleFonts.inter(
-//                     fontSize: screenWidth * 0.03,
-//                     fontWeight: FontWeight.w300,
-//                     color: Colors.white,
-//                   ),
-//                 ),
-//               ),
-//             ),
-//           ],
-//         ),
-//       ),
-//     );
-//   }
-// }
-
-
-
-//
-// class LoginScreen extends StatefulWidget {
-//   const LoginScreen({Key? key}) : super(key: key);
-//
-//   @override
-//   State<LoginScreen> createState() => _LoginScreenState();
-// }
-//
-// class _LoginScreenState extends State<LoginScreen> {
-//   final TextEditingController _emailController = TextEditingController();
-//   final TextEditingController _passwordController = TextEditingController();
-//
-//   bool _isLoading = false;       // For showing a loading spinner
-//   User? _user;                   // Stores the logged-in user
-//   String? _errorMessage;         // Stores login errors
-//
-//   @override
-//   void dispose() {
-//     _emailController.dispose();
-//     _passwordController.dispose();
-//     super.dispose();
-//   }
-//
-//   Future<void> _login() async {
-//     setState(() {
-//       _isLoading = true;
-//       _errorMessage = null;
-//     });
-//
-//     try {
-//       UserCredential userCredential = await FirebaseAuth.instance
-//           .signInWithEmailAndPassword(
-//           email: _emailController.text,
-//           password: _passwordController.text);
-//
-//       if (!mounted) return;
-//
-//       setState(() {
-//         _isLoading = false;
-//         _user = userCredential.user;
-//       });
-//
-//       // Navigate to home
-//       Navigator.pushReplacement(
-//           context, MaterialPageRoute(builder: (_) => HomeScreen()));
-//     } catch (e) {
-//       if (!mounted) return;
-//
-//       setState(() {
-//         _isLoading = false;
-//         _errorMessage = e.toString();
-//       });
-//     }
-//   }
-//
-//   @override
-//   Widget build(BuildContext context) {
-//     return Scaffold(
-//       appBar: AppBar(title: const Text("Login")),
-//       body: Padding(
-//         padding: const EdgeInsets.all(20),
-//         child: Column(
-//           children: [
-//             TextField(
-//               controller: _emailController,
-//               decoration: const InputDecoration(labelText: "Email"),
-//             ),
-//             const SizedBox(height: 16),
-//             TextField(
-//               controller: _passwordController,
-//               obscureText: true,
-//               decoration: const InputDecoration(labelText: "Password"),
-//             ),
-//             const SizedBox(height: 24),
-//             if (_errorMessage != null)
-//               Text(
-//                 _errorMessage!,
-//                 style: const TextStyle(color: Colors.red),
-//               ),
-//             const SizedBox(height: 24),
-//             _isLoading
-//                 ? const CircularProgressIndicator()
-//                 : ElevatedButton(
-//               onPressed: _login,
-//               child: const Text("Login"),
-//             ),
-//           ],
-//         ),
-//       ),
-//     );
-//   }
-// }
-//
-//
-
-
-
-
-
-
-
-
-

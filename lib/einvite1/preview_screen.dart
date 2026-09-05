@@ -2,7 +2,6 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
-import 'package:media_store_plus/media_store_plus.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 
@@ -57,9 +56,13 @@ class PreviewScreen extends StatelessWidget {
     final file = File("${tmp.path}/invite.png");
     await file.writeAsBytes(bytes);
 
-    await Share.shareXFiles(
-      [XFile(file.path)],
-      text: "My HappyWedz Invite 💖",
+    // AUDIT FIX (deprecation): `Share.shareXFiles` is deprecated in
+    // share_plus 12.
+    await SharePlus.instance.share(
+      ShareParams(
+        files: [XFile(file.path)],
+        text: "My HappyWedz Invite 💖",
+      ),
     );
   }
 

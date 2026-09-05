@@ -15,7 +15,9 @@ import 'dart:typed_data';
 
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
-import 'package:happy_wedz/vendor/vendordetailsscreen.dart';
+
+import 'core/config/api_config.dart';
+import 'core/core.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
 
@@ -27,9 +29,7 @@ import 'package:open_filex/open_filex.dart';
 import 'package:path_provider/path_provider.dart';
 
 // PDF + Printing
-import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
-import 'package:printing/printing.dart';
 
 import 'Bottombars/HomeScreen.dart';
 
@@ -171,7 +171,7 @@ class _BusinessClaimFormState extends State<BusinessClaimForm> {
     try {
       savedPath = await savePdfSafely(pdfBytes);
     } catch (e) {
-      print("PDF save error: $e");
+      debugPrint("PDF save error: $e");
     }
 
     showDialog(
@@ -262,7 +262,7 @@ class _BusinessClaimFormState extends State<BusinessClaimForm> {
   }
 
   // Endpoint constant
-  final String endpoint = "https://happywedz.com/api/business/claims";
+  final String endpoint = "${ApiConfig.apiBase}/business/claims";
 
   @override
   void dispose() {
@@ -335,9 +335,7 @@ class _BusinessClaimFormState extends State<BusinessClaimForm> {
       final mimeType = lookupMimeType(file!.path);
       if (mimeType == null ||
           !['image/jpeg', 'image/png', 'application/pdf'].contains(mimeType)) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text("Only JPG, PNG or PDF allowed.")),
-        );
+        AppSnackbar.warning(context, 'Only JPG, PNG or PDF files are allowed.');
         return;
       }
 
@@ -345,16 +343,9 @@ class _BusinessClaimFormState extends State<BusinessClaimForm> {
         filePaths[label] = file!;
       });
 
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text("$label selected successfully."),
-          backgroundColor: Colors.green.shade700,
-        ),
-      );
+      AppSnackbar.success(context, '$label selected.');
     } catch (e) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text("Unable to pick file: $e")),
-      );
+      AppSnackbar.error(context, "We couldn't open that file. Please try another one.");
     }
   }  // ======= DATE PICKER =======
   Future<void> _pickDateSigned() async {
@@ -385,9 +376,7 @@ class _BusinessClaimFormState extends State<BusinessClaimForm> {
         for (final doc in requiredDocs) {
           if (doc.optional) continue;
           if (filePaths[doc.label] == null) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(content: Text("Please upload: ${doc.label}")),
-            );
+            AppSnackbar.warning(context, 'Please upload: ${doc.label}');
             return false;
           }
         }
@@ -769,7 +758,7 @@ class _BusinessClaimFormState extends State<BusinessClaimForm> {
         decoration: BoxDecoration(
           color: Colors.white,
           borderRadius: BorderRadius.circular(16),
-          boxShadow: [BoxShadow(color: Colors.pink.shade50.withOpacity(0.6), blurRadius: 10, offset: const Offset(0, 6))],
+          boxShadow: [BoxShadow(color: Colors.pink.shade50.withValues(alpha: 0.6), blurRadius: 10, offset: const Offset(0, 6))],
         ),
         child: child,
       ),
@@ -859,7 +848,7 @@ class _BusinessClaimFormState extends State<BusinessClaimForm> {
   Future<void> _submitAll() async {
     if (!_validateCurrentStep()) return;
 
-    print("====== BUSINESS CLAIM API START ======");
+    debugPrint("====== BUSINESS CLAIM API START ======");
     setState(() => _submitting = true);
 
     try {
@@ -909,12 +898,12 @@ class _BusinessClaimFormState extends State<BusinessClaimForm> {
         }
       }
 
-      print("Sending request...");
+      debugPrint("Sending request...");
       final response = await request.send();
       final responseBody = await response.stream.bytesToString();
 
-      print("STATUS: ${response.statusCode}");
-      print("BODY: $responseBody");
+      debugPrint("STATUS: ${response.statusCode}");
+      debugPrint("BODY: $responseBody");
 
       if (response.statusCode == 200 || response.statusCode == 201) {
         final pdfBytes = await _generatePdf();
@@ -927,24 +916,27 @@ class _BusinessClaimFormState extends State<BusinessClaimForm> {
         //   ),
         // );
       } else {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text("Server Error: ${response.statusCode}\n$responseBody"),
-            backgroundColor: Colors.red,
-          ),
-        );
+        debugPrint("Server error ${response.statusCode}: $responseBody");
+        if (mounted) {
+          await ErrorPopup.show(
+            context,
+            title: AppErrorMessage.serverTitle,
+            message: AppErrorMessage.serverBody,
+          );
+        }
       }
     } catch (e) {
-      print("ERROR: $e");
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text("Failed: $e"),
-          backgroundColor: Colors.red,
-        ),
-      );
+      debugPrint("ERROR: $e");
+      if (mounted) {
+        await ErrorPopup.show(
+          context,
+          title: AppErrorMessage.titleFor(e),
+          message: AppErrorMessage.bodyFor(e),
+        );
+      }
     } finally {
       setState(() => _submitting = false);
-      print("====== END BUSINESS CLAIM API ======");
+      debugPrint("====== END BUSINESS CLAIM API ======");
     }
   }
 }

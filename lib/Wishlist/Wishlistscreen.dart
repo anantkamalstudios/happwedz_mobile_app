@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../core/core.dart';
+import '../core/config/api_config.dart';
 import '../vendor/vendordetailsscreen.dart';
 
 class FavouritesPage extends StatefulWidget {
@@ -17,6 +19,13 @@ class _FavouritesPageState extends State<FavouritesPage> {
   String? currentUserId;
   Set<String> favouriteVendors = {};
 
+  /// AUDIT FIX: the screen had no failure state at all. A network error was
+  /// swallowed by the catch below and the body then rendered "No favourites
+  /// yet" — telling the user their saved vendors had vanished when in fact the
+  /// request never completed. This holds the last failure so [_buildBody] can
+  /// show a real error with a working retry instead.
+  Object? _error;
+
   @override
   void initState() {
     super.initState();
@@ -27,6 +36,7 @@ class _FavouritesPageState extends State<FavouritesPage> {
     final prefs = await SharedPreferences.getInstance();
     final storedId = prefs.getInt('user_id')?.toString();
     final token = prefs.getString('auth_token');
+    if (!mounted) return;
 
     if (storedId == null || token == null || token.isEmpty) {
       debugPrint('❌ User not signed in or token missing');
@@ -41,18 +51,23 @@ class _FavouritesPageState extends State<FavouritesPage> {
   }
 
   Future<void> fetchWishlist() async {
-    setState(() => isLoading = true);
+    setState(() {
+      isLoading = true;
+      _error = null;
+    });
 
     try {
       final prefs = await SharedPreferences.getInstance();
       final token = prefs.getString('auth_token') ?? '';
+      if (!mounted) return;
+
       if (token.isEmpty || currentUserId == null) {
         setState(() => isLoading = false);
         return;
       }
 
-      final url = Uri.parse('https://happywedz.com/api/wishlist');
-      print('🌍 Fetching wishlist → $url');
+      final url = Uri.parse('${ApiConfig.apiBase}/wishlist');
+      debugPrint('🌍 Fetching wishlist → $url');
 
       final response = await http.get(
         url,
@@ -61,39 +76,51 @@ class _FavouritesPageState extends State<FavouritesPage> {
           'Authorization': 'Bearer $token',
         },
       );
+      if (!mounted) return;
 
-      if (response.statusCode == 200) {
-        final data = jsonDecode(response.body);
-        final List<dynamic> items = data['data'] ?? [];
-
-        List<dynamic> fullDetails = [];
-
-        for (var item in items) {
-          final vendorServiceId = item['vendor_services_id']?.toString() ?? '';
-          if (vendorServiceId.isEmpty) continue;
-
-          final vendorData = await fetchVendorDetails(vendorServiceId);
-
-          if (vendorData.isNotEmpty) {
-            fullDetails.add({
-              'vendor_services_id': vendorServiceId,
-              'attributes': vendorData,
-            });
-          }
-        }
-
-        setState(() {
-          wishlistItems = fullDetails;
-          favouriteVendors = fullDetails
-              .map((e) => e['vendor_services_id']?.toString() ?? '')
-              .where((e) => e.isNotEmpty)
-              .toSet();
-        });
+      // Previously any non-200 fell through silently and the list stayed empty.
+      if (response.statusCode != 200) {
+        throw Exception('HTTP ${response.statusCode}');
       }
+
+      final data = jsonDecode(response.body);
+      final List<dynamic> items = data['data'] ?? [];
+
+      final ids = items
+          .map((item) => item['vendor_services_id']?.toString() ?? '')
+          .where((id) => id.isNotEmpty)
+          .toList();
+
+      // The detail lookups used to run one after another inside a for-loop, so
+      // a 20-item wishlist meant 20 sequential round trips. They are
+      // independent, so they now run together — same endpoint, same parsing.
+      final details = await Future.wait(ids.map(fetchVendorDetails));
+      if (!mounted) return;
+
+      final fullDetails = <dynamic>[];
+      for (var i = 0; i < ids.length; i++) {
+        if (details[i].isNotEmpty) {
+          fullDetails.add({
+            'vendor_services_id': ids[i],
+            'attributes': details[i],
+          });
+        }
+      }
+
+      setState(() {
+        wishlistItems = fullDetails;
+        favouriteVendors = fullDetails
+            .map((e) => e['vendor_services_id']?.toString() ?? '')
+            .where((e) => e.isNotEmpty)
+            .toSet();
+      });
     } catch (e) {
       debugPrint("💥 Error fetching wishlist: $e");
+      if (!mounted) return;
+      setState(() => _error = e);
     } finally {
-      setState(() => isLoading = false);
+      // Guarded: the user can pop this screen mid-request.
+      if (mounted) setState(() => isLoading = false);
     }
   }
 
@@ -101,8 +128,8 @@ class _FavouritesPageState extends State<FavouritesPage> {
     final prefs = await SharedPreferences.getInstance();
     final token = prefs.getString('auth_token') ?? '';
 
-    final url = Uri.parse('https://happywedz.com/api/vendor-services/$vendorServiceId');
-    print('🌍 Fetching vendor service → $url');
+    final url = Uri.parse('${ApiConfig.apiBase}/vendor-services/$vendorServiceId');
+    debugPrint('🌍 Fetching vendor service → $url');
 
     try {
       final response = await http.get(
@@ -134,7 +161,7 @@ class _FavouritesPageState extends State<FavouritesPage> {
     final prefs = await SharedPreferences.getInstance();
     final token = prefs.getString('auth_token') ?? '';
 
-    final url = Uri.parse('https://happywedz.com/api/wishlist/toggle');
+    final url = Uri.parse('${ApiConfig.apiBase}/wishlist/toggle');
     final body = {
       'user_id': currentUserId,
       'vendor_services_id': vendorServiceId,
@@ -169,6 +196,17 @@ class _FavouritesPageState extends State<FavouritesPage> {
     }
   }
 
+  /// Resolves the card image, preserving the existing URL rules:
+  /// `/uploads/...` paths are served from the backend host, everything else is
+  /// used as-is.
+  String _resolveImage(List<String> media) {
+    if (media.isEmpty) return '';
+    final first = media[0];
+    return first.startsWith('/uploads/')
+        ? '${ApiConfig.backendBaseUrl}$first'
+        : first;
+  }
+
   // PREMIUM CARD UI
   Widget buildWishlistCard({
     required Map<String, dynamic> attributes,
@@ -179,116 +217,85 @@ class _FavouritesPageState extends State<FavouritesPage> {
   }) {
     final name = attributes['name'] ?? "Unnamed Venue";
     final city = attributes['city'] ?? "Unknown Location";
+    final imageUrl = _resolveImage(media);
 
-    final imageUrl = media.isNotEmpty
-        ? (media[0].startsWith("/uploads/")
-        ? "https://happywedzbackend.happywedz.com${media[0]}"
-        : media[0])
-        : "https://via.placeholder.com/400x300";
-
-    return GestureDetector(
+    return AppCard(
       onTap: onTap,
-      child: Container(
-        margin: const EdgeInsets.symmetric(vertical: 10, horizontal: 14),
-        decoration: BoxDecoration(
-          gradient: const LinearGradient(
-            colors: [Color(0xFFFFEFF5), Colors.white],
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-          ),
-          borderRadius: BorderRadius.circular(18),
-          boxShadow: [
-            BoxShadow(
-              color: Colors.pink.withOpacity(0.15),
-              blurRadius: 10,
-              offset: const Offset(0, 6),
-            )
-          ],
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            // IMAGE
-            Stack(
-              children: [
-                ClipRRect(
-                  borderRadius: const BorderRadius.only(
-                    topLeft: Radius.circular(18),
-                    topRight: Radius.circular(18),
-                  ),
-                  child: Image.network(
-                    imageUrl,
-                    height: 210,
-                    width: double.infinity,
-                    fit: BoxFit.cover,
-                    errorBuilder: (_, __, ___) =>
-                        Container(height: 210, color: Colors.grey[300]),
-                  ),
+      margin: const EdgeInsets.only(bottom: AppSpacing.lg),
+      padding: EdgeInsets.zero,
+      gradient: const LinearGradient(
+        colors: [AppColors.blush, Colors.white],
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          // IMAGE
+          Stack(
+            children: [
+              NetworkImageWidget(
+                url: imageUrl,
+                height: 200,
+                width: double.infinity,
+                memCacheWidth: 900,
+                borderRadius: const BorderRadius.vertical(
+                  top: Radius.circular(AppRadii.lg),
                 ),
+                scrim: true,
+              ),
 
-                // REMOVE BUTTON
-                Positioned(
-                  top: 10,
-                  right: 10,
-                  child: AnimatedContainer(
-                    duration: const Duration(milliseconds: 300),
-                    decoration: BoxDecoration(
-                      color: Colors.white.withOpacity(0.9),
-                      shape: BoxShape.circle,
-                      boxShadow: const [
-                        BoxShadow(color: Colors.black12, blurRadius: 6),
-                      ],
+              // REMOVE BUTTON
+              Positioned(
+                top: AppSpacing.md,
+                right: AppSpacing.md,
+                child: FavoriteButton(
+                  isFavorite: true,
+                  size: 40,
+                  iconSize: 21,
+                  onTap: onRemove,
+                ),
+              ),
+            ],
+          ),
+
+          // DETAILS
+          Padding(
+            padding: const EdgeInsets.all(AppSpacing.lg),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  '$name',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: AppText.sectionTitle,
+                ),
+                const SizedBox(height: AppSpacing.xs),
+                Row(
+                  children: [
+                    const Icon(
+                      Icons.location_on_rounded,
+                      size: 16,
+                      color: AppColors.primary,
                     ),
-                    child: IconButton(
-                      icon: const Icon(Icons.favorite,
-                          color: Colors.pink, size: 25),
-                      onPressed: onRemove,
+                    const SizedBox(width: AppSpacing.xs),
+                    Expanded(
+                      child: Text(
+                        '$city',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: AppText.cardSubtitle,
+                      ),
                     ),
-                  ),
+                  ],
                 ),
               ],
             ),
-
-            // DETAILS
-            Padding(
-              padding: const EdgeInsets.all(14.0),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: 20,
-                      fontWeight: FontWeight.bold,
-                      color: Colors.black87,
-                    ),
-                  ),
-                  const SizedBox(height: 6),
-                  Row(
-                    children: [
-                      const Icon(Icons.location_on,
-                          size: 18, color: Colors.pink),
-                      const SizedBox(width: 4),
-                      Expanded(
-                        child: Text(
-                          city,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            fontSize: 14,
-                            color: Colors.black54,
-                          ),
-                        ),
-                      ),
-                    ],
-                  )
-                ],
-              ),
-            )
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }
@@ -296,40 +303,39 @@ class _FavouritesPageState extends State<FavouritesPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
+      backgroundColor: AppColors.surface,
       body: Container(
-        decoration: const BoxDecoration(
-          gradient: LinearGradient(
-            colors: [Color(0xFFFF69B4), Color(0xFFFFB6C1), Colors.white],
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-            stops: [0, 0.3, 0.6],
-          ),
-        ),
+        decoration: const BoxDecoration(gradient: AppColors.headerGradient),
         child: SafeArea(
+          bottom: false,
           child: Column(
             children: [
               // TOP BAR
               Padding(
-                padding:
-                const EdgeInsets.symmetric(horizontal: 8, vertical: 12),
+                padding: const EdgeInsets.fromLTRB(
+                  AppSpacing.sm,
+                  AppSpacing.md,
+                  AppSpacing.sm,
+                  AppSpacing.md,
+                ),
                 child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    IconButton(
-                      icon:
-                      const Icon(Icons.arrow_back, color: Colors.white),
-                      onPressed: () => Navigator.pop(context),
-                    ),
-                    const Text(
-                      "Wishlist",
-                      style: TextStyle(
-                          color: Colors.white,
-                          fontSize: 20,
-                          fontWeight: FontWeight.bold),
+                    const AppBackButton(color: AppColors.textOnPrimary),
+                    Expanded(
+                      child: Text(
+                        'Wishlist',
+                        textAlign: TextAlign.center,
+                        style: AppText.pageTitle.copyWith(
+                          color: AppColors.textOnPrimary,
+                        ),
+                      ),
                     ),
                     IconButton(
-                      icon:
-                      const Icon(Icons.refresh, color: Colors.white),
+                      tooltip: 'Refresh',
+                      icon: const Icon(
+                        Icons.refresh_rounded,
+                        color: AppColors.textOnPrimary,
+                      ),
                       onPressed: fetchWishlist,
                     ),
                   ],
@@ -337,61 +343,91 @@ class _FavouritesPageState extends State<FavouritesPage> {
               ),
 
               // BODY
-              Expanded(
-                child: isLoading
-                    ? const Center(
-                    child: CircularProgressIndicator(
-                        color: Color(0xFFFF69B4)))
-                    : wishlistItems.isEmpty
-                    ? const Center(
-                  child: Text(
-                    "No favourites yet.\nTap ♥ on any vendor to save it here!",
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                        fontSize: 16, color: Colors.black54),
-                  ),
-                )
-                    : ListView.builder(
-                  itemCount: wishlistItems.length,
-                  itemBuilder: (ctx, i) {
-                    final service = wishlistItems[i];
-                    final vendorServiceId =
-                        service['vendor_services_id'] ?? '';
-                    final attributes =
-                        service['attributes'] ?? {};
-                    final media = attributes['Portfolio'] != null
-                        ? attributes['Portfolio']
-                        .toString()
-                        .split('|')
-                        : [];
-
-                    return buildWishlistCard(
-                      attributes: attributes,
-                      vendorServiceId: vendorServiceId,
-                      media: List<String>.from(media),   // ✅ FIXED
-                      onRemove: () =>
-                          toggleWishlist(vendorServiceId),
-                      onTap: () {
-                        Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                              builder: (_) => VendorDetailsScreen(
-                                service: {
-                                  'attributes': attributes,
-                                  'media': media,
-                                  'vendor_services_id':
-                                  vendorServiceId,
-                                },
-                              )),
-                        );
-                      },
-                    );
-                  },
-                ),
-              )
+              Expanded(child: _buildBody()),
             ],
           ),
         ),
+      ),
+    );
+  }
+
+  Widget _buildBody() {
+    if (isLoading) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
+        child: Skeletons.listCards(count: 3, height: 280),
+      );
+    }
+
+    // AUDIT FIX: a failed load now says so and offers a retry that really
+    // re-issues the request, instead of silently rendering the empty state.
+    if (_error != null) {
+      return ErrorState(error: _error, onRetry: fetchWishlist);
+    }
+
+    if (wishlistItems.isEmpty) {
+      return RefreshIndicator(
+        color: AppColors.primary,
+        onRefresh: fetchWishlist,
+        child: ListView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          children: [
+            SizedBox(height: MediaQuery.of(context).size.height * 0.08),
+            const EmptyState(
+              title: 'No favourites yet',
+              message: 'Tap the heart on any vendor to save it here.',
+              icon: Icons.favorite_border_rounded,
+            ),
+          ],
+        ),
+      );
+    }
+
+    return RefreshIndicator(
+      color: AppColors.primary,
+      onRefresh: fetchWishlist,
+      child: ListView.builder(
+        padding: const EdgeInsets.fromLTRB(
+          AppSpacing.lg,
+          AppSpacing.md,
+          AppSpacing.lg,
+          AppSpacing.xxxl,
+        ),
+        physics: const AlwaysScrollableScrollPhysics(),
+        itemCount: wishlistItems.length,
+        itemBuilder: (ctx, i) {
+          final service = wishlistItems[i];
+          final vendorServiceId = service['vendor_services_id'] ?? '';
+          final attributes = service['attributes'] ?? {};
+          final media = attributes['Portfolio'] != null
+              ? attributes['Portfolio'].toString().split('|')
+              : [];
+
+          return FadeSlideIn(
+            delay: AppMotion.staggerFor(i),
+            child: buildWishlistCard(
+              attributes: Map<String, dynamic>.from(attributes),
+              vendorServiceId: vendorServiceId,
+              media: List<String>.from(media),
+              onRemove: () => toggleWishlist(vendorServiceId),
+              onTap: () {
+                Navigator.push(
+                  context,
+                  AnimatedPageRoute(
+                    page: VendorDetailsScreen(
+                      service: {
+                        'attributes': attributes,
+                        'media': media,
+                        'vendor_services_id': vendorServiceId,
+                      },
+                    ),
+                    style: PageTransitionStyle.slideRight,
+                  ),
+                );
+              },
+            ),
+          );
+        },
       ),
     );
   }
@@ -696,7 +732,7 @@ class _FavouritesPageState extends State<FavouritesPage> {
 //                                         child: Container(
 //                                           padding: const EdgeInsets.all(6),
 //                                           decoration: BoxDecoration(
-//                                             color: Colors.white.withOpacity(0.85),
+//                                             color: Colors.white.withValues(alpha: 0.85),
 //                                             shape: BoxShape.circle,
 //                                           ),
 //                                           child: const Icon(Icons.close, color: Colors.redAccent, size: 20),

@@ -1,29 +1,24 @@
 import 'package:flutter/material.dart';
+
+import '../core/core.dart';
+import '../honeymoon/ui/honeymoon_home_page.dart';
 import 'package:happy_wedz/guestlist/guestlist.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../InboxScreen.dart';
 import '../RealWedding/share_ur_story.dart';
-import '../Review.dart';
 import '../Wishlist/Wishlistscreen.dart';
-import 'package:google_sign_in/google_sign_in.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
-import '../ai_chat_screen/ai_chat_screen.dart';
 import '../budget/budget.dart';
-import '../einvite/einvite.dart';
 import '../einvite1/einvite.dart';
-import '../einvite1/template_listscreen.dart';
 import '../ideas.dart';
-import '../login.dart';
 import '../main.dart';
 import '../movment_plus/bottom_nav_bar.dart';
-import '../movment_plus/movment_plus_dashboard.dart';
 import '../my_bookings/my_bookings.dart';
 import '../packages.dart';
 import '../planning.dart';
-import '../shop.dart';
+import '../shaadi_ai/ui/shaadi_ai_screen.dart';
 
 class MoreOptionsScreen extends StatefulWidget {
   const MoreOptionsScreen({super.key});
@@ -33,25 +28,18 @@ class MoreOptionsScreen extends StatefulWidget {
 }
 
 class _MoreOptionsScreenState extends State<MoreOptionsScreen> {
-  bool isLoading = true;
+  // AUDIT NOTE:
+  // `isLoading` was never read or written — this screen is a static menu with
+  // nothing to load. Kept intentionally and commented out as requested.
+  // Do not remove without confirming with the project owner.
+  // bool isLoading = true;
 
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       body: Container(
-        decoration: const BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-            colors: [
-              Color(0xFFFF69B4),
-              Color(0xFFFFB6C1),
-              Colors.white,
-            ],
-            stops: [0.0, 0.3, 0.6],
-          ),
-        ),
+        decoration: const BoxDecoration(gradient: AppColors.headerGradient),
         child: SafeArea(
           child: Column(
             children: [
@@ -64,6 +52,16 @@ class _MoreOptionsScreenState extends State<MoreOptionsScreen> {
                   child: ListView(
                     padding: const EdgeInsets.only(top: 30, bottom: 20),
                     children: [
+                      _buildMenuItem(
+                        icon: Icons.auto_awesome,
+                        title: 'Shaadi AI',
+                        onTap: () => _handleMenuTap(context, 'Shaadi AI'),
+                      ),
+                      _buildMenuItem(
+                        icon: Icons.card_travel_rounded,
+                        title: 'Honeymoon',
+                        onTap: () => _handleMenuTap(context, 'Honeymoon'),
+                      ),
                       _buildMenuItem(
                         icon: Icons.shopping_bag,
                         title: 'Budget',
@@ -139,7 +137,7 @@ class _MoreOptionsScreenState extends State<MoreOptionsScreen> {
                       _buildMenuItem(
                         icon: Icons.logout,
                         title: 'Log out',
-                        onTap: () => _handleLogout(context),
+                        onTap: _handleLogout,
                         isLast: true,
                       ),
                     ],
@@ -156,8 +154,11 @@ class _MoreOptionsScreenState extends State<MoreOptionsScreen> {
   }
 
   Widget _buildAppBar(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 15),
+    return Padding(
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppSpacing.xl,
+        vertical: AppSpacing.lg,
+      ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.center,
         mainAxisAlignment: MainAxisAlignment.center,
@@ -167,7 +168,7 @@ class _MoreOptionsScreenState extends State<MoreOptionsScreen> {
           //   child: Container(
           //     padding: const EdgeInsets.all(8),
           //     decoration: BoxDecoration(
-          //       color: Colors.white.withOpacity(0.2),
+          //       color: Colors.white.withValues(alpha: 0.2),
           //       borderRadius: BorderRadius.circular(8),
           //     ),
           //     child: const Icon(
@@ -187,15 +188,9 @@ class _MoreOptionsScreenState extends State<MoreOptionsScreen> {
           //   ),
           // ),
           // const Spacer(),
-          Center(
-            child: const Text(
-              'More Options',
-              style: TextStyle(
-                color: Colors.white,
-                fontSize: 18,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
+          Text(
+            'More Options',
+            style: AppText.pageTitle.copyWith(color: AppColors.textOnPrimary),
           ),
         ],
       ),
@@ -208,66 +203,67 @@ class _MoreOptionsScreenState extends State<MoreOptionsScreen> {
     required VoidCallback onTap,
     bool isLast = false,
   }) {
-    return Container(
-      margin: EdgeInsets.only(bottom: isLast ? 0 : 15),
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          onTap: onTap,
-          borderRadius: BorderRadius.circular(15),
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 18),
+    return AppCard(
+      onTap: onTap,
+      margin: EdgeInsets.only(bottom: isLast ? 0 : AppSpacing.md),
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppSpacing.xl,
+        vertical: AppSpacing.lg,
+      ),
+      child: Row(
+        children: [
+          Container(
+            padding: const EdgeInsets.all(AppSpacing.sm + 2),
             decoration: BoxDecoration(
-              color: Colors.white.withOpacity(0.9),
-              borderRadius: BorderRadius.circular(15),
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.black.withOpacity(0.05),
-                  blurRadius: 10,
-                  offset: const Offset(0, 2),
-                ),
-              ],
+              color: AppColors.hotPink.withValues(alpha: 0.10),
+              borderRadius: AppRadii.rMd,
             ),
-            child: Row(
-              children: [
-                Container(
-                  padding: const EdgeInsets.all(10),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFFF69B4).withOpacity(0.1),
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  child: Icon(
-                    icon,
-                    color: const Color(0xFFFF69B4),
-                    size: 22,
-                  ),
-                ),
-                const SizedBox(width: 15),
-                Expanded(
-                  child: Text(
-                    title,
-                    style: const TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.w500,
-                      color: Color(0xFF2D2D2D),
-                    ),
-                  ),
-                ),
-                const Icon(
-                  Icons.arrow_forward_ios,
-                  color: Color(0xFFBBBBBB),
-                  size: 16,
-                ),
-              ],
-            ),
+            child: Icon(icon, color: AppColors.hotPink, size: 21),
           ),
-        ),
+          const SizedBox(width: AppSpacing.md),
+          Expanded(child: Text(title, style: AppText.bodyLg)),
+          const Icon(
+            Icons.chevron_right_rounded,
+            color: AppColors.textTertiary,
+            size: 20,
+          ),
+        ],
       ),
     );
   }
 
   void _handleMenuTap(BuildContext context, String menuTitle) async {
     switch (menuTitle) {
+      case 'Shaadi AI':
+        Navigator.push(
+          context,
+          AnimatedPageRoute(
+            page: const ShaadiAiScreen(),
+            style: PageTransitionStyle.slideRight,
+          ),
+        );
+        break;
+    case 'Store':
+          // The store is a separate app on its own domain, not a route in
+        // this one — same reasoning as the ShaadiAI product-card links.
+          final storeUri = Uri.parse('https://store.happywedz.com/');
+       try {
+             if (!await launchUrl(storeUri, mode: LaunchMode.externalApplication)) {
+             debugPrint('Could not open the store: launchUrl returned false');
+              }
+         } catch (e) {
+          debugPrint('Could not open the store: $e');
+         }
+       break;
+    case 'Honeymoon':
+        Navigator.push(
+          context,
+          AnimatedPageRoute(
+            page: const HoneymoonHomePage(),
+            style: PageTransitionStyle.slideRight,
+          ),
+        );
+        break;
       case 'Movment Plus':
         Navigator.push(context, MaterialPageRoute(builder: (_) => CustomBottomBar()));
         break;
@@ -312,8 +308,12 @@ class _MoreOptionsScreenState extends State<MoreOptionsScreen> {
         final loggedIn = await ensureLoggedIn(context);
         if (!loggedIn) return; // 🚫 not logged in → go to SignInScreen
 
+        // AUDIT FIX (async context): `context` was used to push after an await
+        // with no re-check, so a user who left this tab mid-check pushed onto a
+        // dead element.
+        if (!mounted) return;
         Navigator.push(
-          context,
+          this.context,
           MaterialPageRoute(builder: (_) => ShareWeddingStory()),
         );
         break;
@@ -324,26 +324,14 @@ class _MoreOptionsScreenState extends State<MoreOptionsScreen> {
 
 
       case 'Rate on Play Store':
-        showDialog(
-          context: context,
-          builder: (context) => AlertDialog(
-            title: const Text("Rate App"),
-            content: const Text("Do you want to rate this app on the Play Store?"),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(context),
-                child: const Text("Cancel"),
-              ),
-              ElevatedButton(
-                onPressed: () {
-                  Navigator.pop(context);
-                  _openPlayStore();
-                },
-                child: const Text("Rate Now"),
-              ),
-            ],
-          ),
+        final rate = await ConfirmPopup.show(
+          context,
+          title: 'Rate HappyWedz',
+          message: 'Would you like to rate this app on the Play Store?',
+          confirmLabel: 'Rate Now',
+          icon: Icons.star_rounded,
         );
+        if (rate) _openPlayStore();
         break;
 
 
@@ -355,77 +343,65 @@ class _MoreOptionsScreenState extends State<MoreOptionsScreen> {
     }
   }
 
-  void _openPlayStore() async {
-    const packageName = "com.yourcompany.yourapp"; // <-- Replace with your app's package name
-    final url = Uri.parse("https://play.google.com/store/apps/details?id=$packageName");
+  /// AUDIT FIX: both actions below shipped with the template placeholder
+  /// `com.yourcompany.yourapp`, so "Share App" sent friends a Play Store link
+  /// to a listing that does not exist and "Rate on Play Store" opened the same
+  /// dead page. This is the real application id — it matches
+  /// `applicationId = "com.happy.happy_wedz"` in android/app/build.gradle.kts.
+  static const String _packageName = 'com.happy.happy_wedz';
 
-    if (await canLaunchUrl(url)) {
-      await launchUrl(url, mode: LaunchMode.externalApplication);
-    } else {
-      print("Could not launch Play Store URL");
+  static Uri get _playStoreUri => Uri.parse(
+        'https://play.google.com/store/apps/details?id=$_packageName',
+      );
+
+  Future<void> _openPlayStore() async {
+    // Prefer the Play Store app, fall back to the web listing — the same
+    // pattern the sign-in screen uses for the vendor app.
+    final market = Uri.parse('market://details?id=$_packageName');
+    try {
+      if (await canLaunchUrl(market) &&
+          await launchUrl(market, mode: LaunchMode.externalApplication)) {
+        return;
+      }
+      if (await launchUrl(_playStoreUri, mode: LaunchMode.externalApplication)) {
+        return;
+      }
+    } catch (e) {
+      debugPrint('Could not open the Play Store listing: $e');
     }
+    if (mounted) AppSnackbar.error(context, 'Could not open the Play Store.');
   }
 
   void _shareApp() {
-    const packageName = "com.yourcompany.yourapp"; // <-- Replace with your app's package name
-    final appUrl = "https://play.google.com/store/apps/details?id=$packageName";
-
-    Share.share(
-      "Hey! Check out this amazing app: $appUrl",
-      subject: "HappyWedz App",
+    // AUDIT FIX (deprecation): `Share.share` is deprecated in share_plus 12.
+    SharePlus.instance.share(
+      ShareParams(
+        text: "Hey! Check out this amazing app: $_playStoreUri",
+        subject: "HappyWedz App",
+      ),
     );
   }
 
-  void _handleLogout(BuildContext context) {
-    showDialog(
-      context: context,
-      builder: (BuildContext context) {
-        return AlertDialog(
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(15)),
-          title: const Text('Logout'),
-          content: const Text('Are you sure you want to log out?'),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: const Text('Cancel'),
-            ),
-
-            ElevatedButton(
-              onPressed: () async {
-                Navigator.pop(context);
-
-                SharedPreferences prefs = await SharedPreferences.getInstance();
-
-                // 🔥 Clear only auth-related keys (safer)
-                await prefs.remove('user_id');
-                await prefs.remove('user_name');
-                await prefs.remove('user_email');
-                await prefs.remove('user_phone');
-                await prefs.remove('auth_token');
-                await prefs.remove('user_photo');
-
-                // Google logout
-                await GoogleSignIn().signOut();
-
-                // Navigate to login screen
-                Navigator.pushAndRemoveUntil(
-                  context,
-                  MaterialPageRoute(builder: (_) => const SignInScreen()),
-                      (route) => false,
-                );
-
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(
-                    content: Text('Logged out successfully'),
-                    backgroundColor: Color(0xFFFF69B4),
-                  ),
-                );
-              },
-              child: const Text('Logout'),
-            ),
-          ],
-        );
-      },
+  // AUDIT FIX (async context): this took a `BuildContext` parameter that
+  // shadowed `State.context`, so the `mounted` check below could not be tied to
+  // it and the awaits were crossed with an unverified context. Using the
+  // State's own context makes each `mounted` guard meaningful.
+  Future<void> _handleLogout() async {
+    final confirmed = await ConfirmPopup.show(
+      context,
+      title: 'Log out?',
+      message: 'You will need to sign in again to access your bookings.',
+      confirmLabel: 'Log out',
+      icon: Icons.logout_rounded,
+      danger: true,
     );
+    if (!confirmed || !mounted) return;
+
+    // Clears the stored session and the Google/Firebase providers, then
+    // unwinds the stack so AuthGate can show the login screen.
+    await signOutToLogin(context);
+
+    if (!mounted) return;
+    AppSnackbar.success(context, 'You have been logged out.');
   }
 }

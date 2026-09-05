@@ -4,7 +4,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_html/flutter_html.dart';
 import 'package:http/http.dart' as http;
 import 'package:imageview360/imageview360.dart';
-import 'package:panorama_viewer/panorama_viewer.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -14,25 +13,28 @@ import '../ClaimBusiness.dart';
 import '../Review.dart';
 import '../ai_chat_screen/ai_chat_screen.dart';
 import '../chat_page_new.dart';
+import '../core/core.dart';
+import 'package:happy_wedz/core/config/api_config.dart';
 
-
-
-// ⬇️ Import your other screens
-
-// Updated VendorServicesScreen with rich UI, wishlist, list/grid toggle, search, filters
-// NOTE: This is a full file. Replace your existing code with this.
-
-
-// Final VendorServicesScreen — Fully integrated with pagination, grid/list toggle, search, filters,
-// wishlist toggle, phone/WhatsApp/message actions, safe image handling and no overflow.
-
-
-// Replace with your actual vendor details screen import
+// Final VendorServicesScreen — pagination, grid/list toggle, search, filters,
+// wishlist toggle, phone/WhatsApp/message actions, safe image handling.
+//
+// The API layer below is unchanged: same endpoints, same query params, same
+// response parsing. Only the presentation has been rebuilt on the design
+// system.
 
 class VendorServicesScreen extends StatefulWidget {
   final String subcategoryName;
 
-  const VendorServicesScreen({Key? key, required this.subcategoryName}) : super(key: key);
+  /// City to pre-apply, so opening this from a city-scoped list keeps the
+  /// same scope instead of resetting to every city.
+  final String? initialCity;
+
+  const VendorServicesScreen({
+    super.key,
+    required this.subcategoryName,
+    this.initialCity,
+  });
 
   @override
   State<VendorServicesScreen> createState() => _VendorServicesScreenState();
@@ -51,12 +53,15 @@ class _VendorServicesScreenState extends State<VendorServicesScreen> {
   bool isLoadingMore = false;
   bool hasMore = true;
 
+  /// Set when the initial load fails so an [ErrorState] can be shown.
+  Object? _loadError;
+
   String? currentUserId;
   Set<String> favouriteVendors = {};
 
-  // bool isGrid = true; // Toggle List/Grid
   final ScrollController _scrollController = ScrollController();
   bool isList = true;
+
   // Search & Filters
   final TextEditingController searchController = TextEditingController();
   String filterCity = '';
@@ -71,27 +76,36 @@ class _VendorServicesScreenState extends State<VendorServicesScreen> {
   String? selectedSubCategory;
   String? selectedVendorType;
 
-
-
+  /// Debounces the search field so filtering does not run on every keystroke.
+  Timer? _searchDebounce;
 
   @override
   void initState() {
     super.initState();
+    // Seed the city filter before the first fetch so the initial render is
+    // already scoped; the filter chip stays editable as usual.
+    selectedCity = widget.initialCity ?? '';
+    filterCity = selectedCity;
     _loadCurrentUser();
-    // fetchServices();
     fetchAllServices();
-    // setupPaginationListener();
   }
 
   @override
   void dispose() {
+    _searchDebounce?.cancel();
     _scrollController.dispose();
     searchController.dispose();
     super.dispose();
   }
+
+  // ---------------------------------------------------------------------------
+  // API — unchanged endpoints and parsing
+  // ---------------------------------------------------------------------------
+
   Future<void> fetchAllServices() async {
     setState(() {
       isLoading = true;
+      _loadError = null;
       allServices.clear();
       services.clear();
     });
@@ -100,7 +114,7 @@ class _VendorServicesScreenState extends State<VendorServicesScreen> {
       final sub = Uri.encodeComponent(widget.subcategoryName.toLowerCase());
 
       final url = Uri.parse(
-          "https://happywedz.com/api/vendor-services?subCategory=$sub&limit=5000"
+        "${ApiConfig.apiBase}/vendor-services?subCategory=$sub&limit=5000",
       );
 
       final response = await http.get(url);
@@ -117,23 +131,30 @@ class _VendorServicesScreenState extends State<VendorServicesScreen> {
           list = [raw];
         }
 
+        if (!mounted) return;
         setState(() {
           allServices.addAll(list);
         });
 
         _applyFiltersAndSearch();
+      } else {
+        if (!mounted) return;
+        setState(() => _loadError = 'HTTP ${response.statusCode}');
       }
     } catch (e) {
-      print("Error loading ALL services: $e");
+      debugPrint("Error loading ALL services: $e");
+      if (!mounted) return;
+      setState(() => _loadError = e);
     }
 
+    if (!mounted) return;
     setState(() => isLoading = false);
   }
 
   void setupPaginationListener() {
     _scrollController.addListener(() {
       if (_scrollController.position.pixels >=
-          _scrollController.position.maxScrollExtent - 200 &&
+              _scrollController.position.maxScrollExtent - 200 &&
           !isLoadingMore &&
           hasMore) {
         fetchMoreServices();
@@ -143,48 +164,48 @@ class _VendorServicesScreenState extends State<VendorServicesScreen> {
 
   Future<void> _loadCurrentUser() async {
     final prefs = await SharedPreferences.getInstance();
+    if (!mounted) return;
     setState(() {
       currentUserId = prefs.getInt('user_id')?.toString();
     });
   }
+
   Future<void> fetchServices() async {
     setState(() => isLoading = true);
 
     Map<String, String> queryParams = {};
 
     if (selectedCity.isNotEmpty) queryParams["city"] = selectedCity;
-    if (selectedSubCategory != null) queryParams["subCategory"] = selectedSubCategory!;
-    if (selectedVendorType != null) queryParams["vendorType"] = selectedVendorType!;
+    if (selectedSubCategory != null) {
+      queryParams["subCategory"] = selectedSubCategory!;
+    }
+    if (selectedVendorType != null) {
+      queryParams["vendorType"] = selectedVendorType!;
+    }
 
     queryParams["minPrice"] = minPrice.toInt().toString();
     queryParams["maxPrice"] = maxPrice.toInt().toString();
     queryParams["minRating"] = selectedRating.toString();
 
-    final uri = Uri.https(
-      "happywedz.com",
-      "/api/vendor-services",
-      queryParams,
-    );
-
-    print("API URL → $uri");
+    final uri = Uri.https("happywedz.com", "/api/vendor-services", queryParams);
 
     try {
       final res = await http.get(uri);
 
       if (res.statusCode == 200) {
         final data = jsonDecode(res.body);
+        if (!mounted) return;
         setState(() {
           vendorList = data["data"];
         });
       }
     } catch (e) {
-      print("Error fetching services: $e");
+      debugPrint("Error fetching services: $e");
     }
 
+    if (!mounted) return;
     setState(() => isLoading = false);
   }
-
-
 
   Future<void> fetchMoreServices() async {
     if (!hasMore) return;
@@ -194,17 +215,21 @@ class _VendorServicesScreenState extends State<VendorServicesScreen> {
     try {
       currentPage++;
 
-      final encodedSubcategory =
-      Uri.encodeComponent(widget.subcategoryName.toLowerCase());
+      final encodedSubcategory = Uri.encodeComponent(
+        widget.subcategoryName.toLowerCase(),
+      );
 
       final url = Uri.parse(
-          "https://happywedz.com/api/vendor-services?subCategory=$encodedSubcategory&page=$currentPage&limit=9");
+        "${ApiConfig.apiBase}/vendor-services?subCategory=$encodedSubcategory&page=$currentPage&limit=9",
+      );
 
-      final response = await http.get(url, headers: {"Accept": "application/json"});
+      final response = await http.get(
+        url,
+        headers: {"Accept": "application/json"},
+      );
 
       if (response.statusCode == 200) {
         final data = json.decode(response.body) as Map<String, dynamic>;
-        // final List<dynamic> list = (data['data'] ?? []) as List<dynamic>;
         final rawData = data['data'];
 
         List<dynamic> list = [];
@@ -212,9 +237,9 @@ class _VendorServicesScreenState extends State<VendorServicesScreen> {
         if (rawData is List) {
           list = rawData;
         } else if (rawData is Map<String, dynamic>) {
-          list = [rawData];  // wrap single object into a list
+          list = [rawData]; // wrap single object into a list
         } else {
-          list = [];  // null or unexpected format
+          list = []; // null or unexpected format
         }
 
         final pagination = data['pagination'] ?? {};
@@ -224,21 +249,24 @@ class _VendorServicesScreenState extends State<VendorServicesScreen> {
             : int.tryParse('${pagination['totalPages']}') ?? totalPages;
         hasMore = currentPage < totalPages;
 
+        if (!mounted) return;
         setState(() {
           allServices.addAll(list);
         });
 
         _applyFiltersAndSearch();
       } else {
-        print('More API error ${response.statusCode}');
+        debugPrint('More API error ${response.statusCode}');
       }
     } catch (e, st) {
-      print('fetchMoreServices error $e');
-      print(st);
+      debugPrint('fetchMoreServices error $e');
+      debugPrint('$st');
     }
 
+    if (!mounted) return;
     setState(() => isLoadingMore = false);
   }
+
   Future<void> applyFilters() async {
     setState(() {
       filterCity = selectedCity;
@@ -247,11 +275,8 @@ class _VendorServicesScreenState extends State<VendorServicesScreen> {
       filterMinRating = selectedRating;
     });
 
-    _applyFiltersAndSearch(); // 🔥 local filtering
+    _applyFiltersAndSearch(); // local filtering
   }
-
-
-
 
   void _applyFiltersAndSearch() {
     final q = searchController.text.trim().toLowerCase();
@@ -260,12 +285,10 @@ class _VendorServicesScreenState extends State<VendorServicesScreen> {
       final attr = service['attributes'] ?? {};
       final vendor = service['vendor'] ?? {};
 
-      final name = (vendor['businessName'] ??
-          attr['vendor_name'] ??
-          attr['Name'] ??
-          '')
-          .toString()
-          .toLowerCase();
+      final name =
+          (vendor['businessName'] ?? attr['vendor_name'] ?? attr['Name'] ?? '')
+              .toString()
+              .toLowerCase();
 
       final city = (vendor['city'] ?? attr['city'] ?? '')
           .toString()
@@ -279,27 +302,22 @@ class _VendorServicesScreenState extends State<VendorServicesScreen> {
       if (pText.isNotEmpty) price = double.tryParse(pText) ?? 0.0;
 
       // Rating
-      final rating = double.tryParse(
-        (attr['rating'] ??
-            attr['averageRating'] ??
-            '0')
-            .toString(),
-      ) ??
+      final rating =
+          double.tryParse(
+            (attr['rating'] ?? attr['averageRating'] ?? '0').toString(),
+          ) ??
           0;
 
       return
-        // 🔎 SEARCH (name + city)
-        (q.isEmpty || name.contains(q) || city.contains(q)) &&
-
-            // 🏙 City Filter
-            (filterCity.isEmpty || city.contains(filterCity.toLowerCase())) &&
-
-            // 💰 Price Filter
-            price >= filterMinPrice &&
-            price <= filterMaxPrice &&
-
-            // ⭐ Rating Filter
-            rating >= filterMinRating;
+      // SEARCH (name + city)
+      (q.isEmpty || name.contains(q) || city.contains(q)) &&
+          // City filter
+          (filterCity.isEmpty || city.contains(filterCity.toLowerCase())) &&
+          // Price filter
+          price >= filterMinPrice &&
+          price <= filterMaxPrice &&
+          // Rating filter
+          rating >= filterMinRating;
     }).toList();
 
     setState(() {
@@ -307,19 +325,27 @@ class _VendorServicesScreenState extends State<VendorServicesScreen> {
     });
   }
 
-
+  /// Debounced entry point used by the search field.
+  void _onSearchChanged(String _) {
+    _searchDebounce?.cancel();
+    _searchDebounce = Timer(const Duration(milliseconds: 220), () {
+      if (mounted) _applyFiltersAndSearch();
+    });
+  }
 
   Future<void> _toggleFavourite(String vendorServiceId) async {
     if (currentUserId == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Please sign in to manage wishlist')));
+      AppSnackbar.info(context, 'Please sign in to manage your wishlist.');
       return;
     }
 
     final isFav = favouriteVendors.contains(vendorServiceId);
     setState(() {
-      if (isFav) favouriteVendors.remove(vendorServiceId);
-      else favouriteVendors.add(vendorServiceId);
+      if (isFav) {
+        favouriteVendors.remove(vendorServiceId);
+      } else {
+        favouriteVendors.add(vendorServiceId);
+      }
     });
 
     try {
@@ -327,27 +353,49 @@ class _VendorServicesScreenState extends State<VendorServicesScreen> {
       final token = prefs.getString('auth_token') ?? '';
       if (token.isEmpty) return;
 
-      final url = Uri.parse('https://happywedz.com/api/wishlist/toggle');
+      final url = Uri.parse('${ApiConfig.apiBase}/wishlist/toggle');
       final body = jsonEncode({
         'user_id': currentUserId.toString(),
         'vendor_services_id': vendorServiceId.toString(),
       });
 
-      final res = await http.post(url, headers: {
-        'Content-Type': 'application/json',
-        'Authorization': 'Bearer $token',
-      }, body: body);
+      final res = await http.post(
+        url,
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': 'Bearer $token',
+        },
+        body: body,
+      );
+
+      if (!mounted) return;
 
       if (res.statusCode == 200) {
         final m = jsonDecode(res.body);
         final msg = m['message'] ?? 'Wishlist updated';
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+        AppSnackbar.success(context, msg.toString());
       } else if (res.statusCode == 401) {
-        ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('Session expired. Please log in again.')));
+        // Roll the optimistic update back — the request did not land.
+        setState(() {
+          if (isFav) {
+            favouriteVendors.add(vendorServiceId);
+          } else {
+            favouriteVendors.remove(vendorServiceId);
+          }
+        });
+        AppSnackbar.error(context, 'Session expired. Please log in again.');
       }
     } catch (e) {
-      print('wishlist api error $e');
+      debugPrint('wishlist api error $e');
+      if (!mounted) return;
+      setState(() {
+        if (isFav) {
+          favouriteVendors.add(vendorServiceId);
+        } else {
+          favouriteVendors.remove(vendorServiceId);
+        }
+      });
+      AppSnackbar.error(context, AppErrorMessage.bodyFor(e));
     }
   }
 
@@ -365,14 +413,19 @@ class _VendorServicesScreenState extends State<VendorServicesScreen> {
   }
 
   Future<void> _openChat(String vendorId, String name) async {
-    // Replace with your chat page navigation
     Navigator.push(
       context,
-      MaterialPageRoute(
-        builder: (_) => VendorDetailsScreen(service: {'vendor': {'id': vendorId, 'businessName': name}}),
+      AnimatedPageRoute(
+        page: VendorDetailsScreen(
+          service: {
+            'vendor': {'id': vendorId, 'businessName': name},
+          },
+        ),
+        style: PageTransitionStyle.slideRight,
       ),
     );
   }
+
   Set<String> allSubCategories = {};
   Set<String> allVendorTypes = {};
 
@@ -387,294 +440,495 @@ class _VendorServicesScreenState extends State<VendorServicesScreen> {
     }
   }
 
-  void _openFilterSheet() {
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.white,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
-      builder: (context) {
-        return StatefulBuilder(
-          builder: (context, setStateSheet) {
-            return Padding(
-              padding: const EdgeInsets.all(20),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-
-                  const Text("Filters",
-                      style: TextStyle(
-                        fontSize: 20,
-                        fontWeight: FontWeight.bold,
-                      )),
-
-                  const SizedBox(height: 20),
-
-                  /// ⭐ CITY FILTER
-                  const Text("City", style: TextStyle(fontWeight: FontWeight.w600)),
-                  const SizedBox(height: 5),
-                  TextField(
-                    decoration: InputDecoration(
-                      hintText: "Enter City",
-                      border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(12)),
-                    ),
-                    onChanged: (value) {
-                      setStateSheet(() => selectedCity = value.trim());
-                    },
-                  ),
-
-                  const SizedBox(height: 20),
-
-                  /// ⭐ PRICE FILTER
-                  const Text("Price Range",
-                      style: TextStyle(fontWeight: FontWeight.w600)),
-                  RangeSlider(
-                    values: RangeValues(minPrice, maxPrice),
-                    min: 0,
-                    max: 200000,
-                    divisions: 50,
-                    labels: RangeLabels(
-                      "₹${minPrice.toInt()}",
-                      "₹${maxPrice.toInt()}",
-                    ),
-                    onChanged: (values) {
-                      setStateSheet(() {
-                        minPrice = values.start;
-                        maxPrice = values.end;
-                      });
-                    },
-                  ),
-
-                  const SizedBox(height: 20),
-
-                  /// ⭐ RATING FILTER
-                  const Text("Rating",
-                      style: TextStyle(fontWeight: FontWeight.w600)),
-                  Slider(
-                    value: selectedRating,
-                    min: 0,
-                    max: 5,
-                    divisions: 5,
-                    label: selectedRating.toString(),
-                    onChanged: (value) {
-                      setStateSheet(() => selectedRating = value);
-                    },
-                  ),
-
-                  const SizedBox(height: 20),
-
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-
-                      /// RESET BUTTON
-                      TextButton(
-                        child: const Text("Reset"),
-                        onPressed: () {
-                          setState(() {
-                            selectedCity = "";
-                            minPrice = 0;
-                            maxPrice = 200000;
-                            selectedRating = 0;
-                          });
-                          Navigator.pop(context);
-                          fetchServices();
-                        },
-                      ),
-
-                      /// APPLY BUTTON
-                      ElevatedButton(
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: Colors.pink,
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                        ),
-                        child: const Text("Apply",
-                            style: TextStyle(color: Colors.white)),
-                        onPressed: () {
-                          Navigator.pop(context);
-                          applyFilters();
-                        },
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            );
-          },
-        );
-      },
-    );
-  }
-
-
-  Widget _buildAppBar() {
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 8.0, vertical: 8.0),
-      child: Row(
-        children: [
-          IconButton(
-            icon: const Icon(Icons.arrow_back_ios),
-            onPressed: () => Navigator.pop(context),
-          ),
-          Expanded(
-            child: Text(
-              widget.subcategoryName,
-              textAlign: TextAlign.center,
-              style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
-            ),
-          ),
-          IconButton(
-            icon: Icon(isList ? Icons.list : Icons.grid_view),
-            onPressed: () => setState(() => isList = !isList),
-          )
-        ],
-      ),
-    );
-  }
   List<dynamic> vendorList = [];
 
   Future<void> fetchVendors(String query) async {
     final url = Uri.parse(
-      "https://happywedz.com/api/vendor-services?search=$query",
+      "${ApiConfig.apiBase}/vendor-services?search=$query",
     );
 
     final response = await http.get(url);
 
     if (response.statusCode == 200) {
       final data = json.decode(response.body);
-
+      if (!mounted) return;
       setState(() {
         vendorList = data['data']; // Adjust based on API response
       });
     } else {
-      print("Error fetching vendors: ${response.statusCode}");
+      debugPrint("Error fetching vendors: ${response.statusCode}");
     }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Filters
+  // ---------------------------------------------------------------------------
+
+  /// True when any filter differs from its default — drives the badge on the
+  /// filter button.
+  bool get _hasActiveFilters =>
+      filterCity.isNotEmpty ||
+      filterMinPrice > 0 ||
+      filterMaxPrice < 200000 ||
+      filterMinRating > 0;
+
+  void _openFilterSheet() {
+    // Work on drafts so dismissing the sheet does not mutate live filters.
+    String draftCity = selectedCity;
+    double draftMin = minPrice;
+    double draftMax = maxPrice;
+    double draftRating = selectedRating;
+
+    final cityController = TextEditingController(text: draftCity);
+
+    AppBottomSheet.show(
+      context,
+      title: 'Filters',
+      child: StatefulBuilder(
+        builder: (sheetContext, setStateSheet) {
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              AppTextField(
+                controller: cityController,
+                label: 'City',
+                hint: 'Enter city',
+                prefixIcon: Icons.location_on_outlined,
+                textInputAction: TextInputAction.done,
+                onChanged: (value) => draftCity = value.trim(),
+              ),
+              const SizedBox(height: AppSpacing.xl),
+
+              Text('Price range', style: AppText.formLabel),
+              const SizedBox(height: AppSpacing.xs),
+              Text(
+                '₹${draftMin.toInt()}  –  ₹${draftMax.toInt()}',
+                style: AppText.bodyStrong.copyWith(color: AppColors.primary),
+              ),
+              RangeSlider(
+                values: RangeValues(draftMin, draftMax),
+                min: 0,
+                max: 200000,
+                divisions: 50,
+                activeColor: AppColors.primary,
+                inactiveColor: AppColors.pinkSurface,
+                labels: RangeLabels(
+                  "₹${draftMin.toInt()}",
+                  "₹${draftMax.toInt()}",
+                ),
+                onChanged: (values) {
+                  setStateSheet(() {
+                    draftMin = values.start;
+                    draftMax = values.end;
+                  });
+                },
+              ),
+              const SizedBox(height: AppSpacing.lg),
+
+              Text('Minimum rating', style: AppText.formLabel),
+              const SizedBox(height: AppSpacing.xs),
+              Row(
+                children: [
+                  const Icon(
+                    Icons.star_rounded,
+                    size: 18,
+                    color: AppColors.warning,
+                  ),
+                  const SizedBox(width: AppSpacing.xs),
+                  Text(
+                    draftRating == 0
+                        ? 'Any rating'
+                        : '${draftRating.toStringAsFixed(0)}+ stars',
+                    style: AppText.bodyStrong,
+                  ),
+                ],
+              ),
+              Slider(
+                value: draftRating,
+                min: 0,
+                max: 5,
+                divisions: 5,
+                activeColor: AppColors.primary,
+                inactiveColor: AppColors.pinkSurface,
+                label: draftRating.toStringAsFixed(0),
+                onChanged: (value) => setStateSheet(() => draftRating = value),
+              ),
+              const SizedBox(height: AppSpacing.xl),
+
+              Row(
+                children: [
+                  Expanded(
+                    child: PremiumButton.outlined(
+                      label: 'Reset',
+                      onPressed: () {
+                        setState(() {
+                          selectedCity = "";
+                          minPrice = 0;
+                          maxPrice = 200000;
+                          selectedRating = 0;
+                          filterCity = "";
+                          filterMinPrice = 0;
+                          filterMaxPrice = 200000;
+                          filterMinRating = 0;
+                        });
+                        Navigator.pop(sheetContext);
+                        _applyFiltersAndSearch();
+                      },
+                    ),
+                  ),
+                  const SizedBox(width: AppSpacing.md),
+                  Expanded(
+                    child: PremiumButton(
+                      label: 'Apply',
+                      onPressed: () {
+                        setState(() {
+                          selectedCity = draftCity;
+                          minPrice = draftMin;
+                          maxPrice = draftMax;
+                          selectedRating = draftRating;
+                        });
+                        Navigator.pop(sheetContext);
+                        applyFilters();
+                      },
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          );
+        },
+      ),
+    ).whenComplete(cityController.dispose);
+  }
+
+  // ---------------------------------------------------------------------------
+  // UI
+  // ---------------------------------------------------------------------------
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: AppColors.background,
+      body: SafeArea(
+        bottom: false,
+        child: Column(
+          children: [
+            _buildAppBar(),
+            _buildSearchBar(),
+            _buildToolbar(),
+            Expanded(child: _buildResults()),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildAppBar() {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
+        AppSpacing.sm,
+        AppSpacing.sm,
+        AppSpacing.sm,
+        AppSpacing.xs,
+      ),
+      child: Row(
+        children: [
+          const AppBackButton(),
+          Expanded(
+            child: Text(
+              widget.subcategoryName,
+              textAlign: TextAlign.center,
+              style: AppText.pageTitle,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+          IconButton(
+            tooltip: isList ? 'Grid view' : 'List view',
+            icon: AnimatedSwitcher(
+              duration: AppMotion.fast,
+              child: Icon(
+                isList ? Icons.grid_view_rounded : Icons.view_agenda_outlined,
+                key: ValueKey(isList),
+                color: AppColors.textSecondary,
+              ),
+            ),
+            onPressed: () => setState(() => isList = !isList),
+          ),
+        ],
+      ),
+    );
   }
 
   Widget _buildSearchBar() {
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 12.0),
+      padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
       child: Row(
         children: [
           Expanded(
             child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12),
+              height: 46,
+              padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
               decoration: BoxDecoration(
-                color: Colors.grey.shade100,
-                borderRadius: BorderRadius.circular(25),
+                color: AppColors.surface,
+                borderRadius: BorderRadius.circular(23),
+                border: Border.all(color: AppColors.divider),
+                boxShadow: AppColors.shadowSm,
               ),
               child: Row(
                 children: [
-                  const Icon(Icons.search, color: Colors.grey),
-                  const SizedBox(width: 8),
+                  const Icon(
+                    Icons.search_rounded,
+                    color: AppColors.textTertiary,
+                    size: 20,
+                  ),
+                  const SizedBox(width: AppSpacing.sm),
                   Expanded(
                     child: TextField(
                       controller: searchController,
-                      decoration: const InputDecoration(
-                        hintText: 'Search vendors, city, name...',
+                      style: AppText.body,
+                      textInputAction: TextInputAction.search,
+                      decoration: InputDecoration(
+                        isDense: true,
+                        hintText: 'Search vendors, city, name…',
+                        hintStyle: AppText.body.copyWith(
+                          color: AppColors.textTertiary,
+                        ),
                         border: InputBorder.none,
                       ),
-                      onChanged: (v) => _applyFiltersAndSearch(),
+                      onChanged: _onSearchChanged,
                     ),
                   ),
-
+                  if (searchController.text.isNotEmpty)
+                    Pressable(
+                      onTap: () {
+                        searchController.clear();
+                        _applyFiltersAndSearch();
+                      },
+                      child: const Icon(
+                        Icons.close_rounded,
+                        size: 18,
+                        color: AppColors.textTertiary,
+                      ),
+                    ),
                 ],
               ),
             ),
           ),
-          const SizedBox(width: 8),
-    IconButton(
-    padding: EdgeInsets.zero,
-    onPressed: () {
-    Navigator.push(
-    context,
-    MaterialPageRoute(builder: (_) => const AiChatScreen()),
-    );
-    },
-    icon: Container(
-    height: 40,       // Adjust size
-    width: 40,
-    decoration: BoxDecoration(
-    shape: BoxShape.circle,
-    color: Colors.pink,       // 🌸 Pink Circle Background
-    ),
-    child: Image.asset(
-    'assets/shadiai-unscreen.gif',
-    fit: BoxFit.contain,
-    ),
-    ),
-    ),
-
-
-    ],
+          const SizedBox(width: AppSpacing.sm),
+          Pressable(
+            onTap: () => Navigator.push(
+              context,
+              AnimatedPageRoute(
+                page: const AiChatScreen(),
+                style: PageTransitionStyle.slideUp,
+              ),
+            ),
+            child: Container(
+              height: 44,
+              width: 44,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                gradient: AppColors.brandGradientH,
+                boxShadow: AppColors.shadowBrand,
+              ),
+              padding: const EdgeInsets.all(4),
+              child: Image.asset(
+                'assets/shadiai-unscreen.gif',
+                fit: BoxFit.contain,
+              ),
+            ),
+          ),
+        ],
       ),
+    );
+  }
+
+  Widget _buildToolbar() {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
+        AppSpacing.lg,
+        AppSpacing.sm,
+        AppSpacing.md,
+        AppSpacing.xs,
+      ),
+      child: Row(
+        children: [
+          if (!isLoading)
+            Expanded(
+              child: Text(
+                services.length == 1
+                    ? '1 result'
+                    : '${services.length} results',
+                style: AppText.labelSm,
+              ),
+            )
+          else
+            const Spacer(),
+          Pressable(
+            onTap: _openFilterSheet,
+            borderRadius: AppRadii.rPill,
+            child: Container(
+              padding: const EdgeInsets.symmetric(
+                horizontal: AppSpacing.md,
+                vertical: AppSpacing.sm,
+              ),
+              decoration: BoxDecoration(
+                color: _hasActiveFilters
+                    ? AppColors.pinkSurface
+                    : AppColors.surface,
+                borderRadius: AppRadii.rPill,
+                border: Border.all(
+                  color: _hasActiveFilters
+                      ? AppColors.primary
+                      : AppColors.divider,
+                ),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    Icons.tune_rounded,
+                    size: 16,
+                    color: _hasActiveFilters
+                        ? AppColors.primary
+                        : AppColors.textSecondary,
+                  ),
+                  const SizedBox(width: AppSpacing.xs),
+                  Text(
+                    'Filters',
+                    style: AppText.buttonSm.copyWith(
+                      color: _hasActiveFilters
+                          ? AppColors.primary
+                          : AppColors.textSecondary,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildResults() {
+    if (isLoading) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
+        child: isList
+            ? Skeletons.listCards(count: 4, height: 210)
+            : Skeletons.grid(count: 6, aspectRatio: 0.78),
+      );
+    }
+
+    if (_loadError != null && services.isEmpty) {
+      return ErrorState(error: _loadError, onRetry: fetchAllServices);
+    }
+
+    return RefreshIndicator(
+      color: AppColors.primary,
+      onRefresh: fetchAllServices,
+      child: services.isEmpty
+          ? ListView(
+              // RefreshIndicator needs a scrollable child.
+              physics: const AlwaysScrollableScrollPhysics(),
+              children: [
+                SizedBox(height: MediaQuery.of(context).size.height * 0.12),
+                EmptyState(
+                  title: 'No vendors found',
+                  message: 'Try changing your search or filters.',
+                  icon: Icons.storefront_outlined,
+                  actionLabel: _hasActiveFilters || searchController.text.isNotEmpty
+                      ? 'Clear filters'
+                      : null,
+                  onAction:
+                      _hasActiveFilters || searchController.text.isNotEmpty
+                      ? () {
+                          searchController.clear();
+                          setState(() {
+                            selectedCity = '';
+                            minPrice = 0;
+                            maxPrice = 200000;
+                            selectedRating = 0;
+                            filterCity = '';
+                            filterMinPrice = 0;
+                            filterMaxPrice = 200000;
+                            filterMinRating = 0;
+                          });
+                          _applyFiltersAndSearch();
+                        }
+                      : null,
+                ),
+              ],
+            )
+          : isList
+          ? _buildListView()
+          : _buildGridView(),
     );
   }
 
   Widget _buildGridView() {
     return GridView.builder(
       controller: _scrollController,
-      padding: const EdgeInsets.all(12),
+      padding: const EdgeInsets.fromLTRB(
+        AppSpacing.md,
+        AppSpacing.sm,
+        AppSpacing.md,
+        AppSpacing.xxxl,
+      ),
+      physics: const AlwaysScrollableScrollPhysics(),
       gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
         crossAxisCount: 2,
-        crossAxisSpacing: 12,
-        mainAxisSpacing: 12,
-        childAspectRatio: 0.72,
+        crossAxisSpacing: AppSpacing.md,
+        mainAxisSpacing: AppSpacing.md,
+        // Tuned for the compact card: 16:9 image + two text lines.
+        childAspectRatio: 0.78,
       ),
-      itemCount: services.length + (isLoadingMore ? 1 : 0),
+      itemCount: services.length + (isLoadingMore ? 2 : 0),
       itemBuilder: (context, index) {
-        if (index == services.length) {
-          return const Center(child: Padding(
-            padding: EdgeInsets.all(12),
-            child: CircularProgressIndicator(),
-          ));
+        if (index >= services.length) {
+          return const SkeletonBox(height: double.infinity, radius: AppRadii.lg);
         }
-        return _buildServiceCard(services[index]);
+        return FadeSlideIn(
+          delay: AppMotion.staggerFor(index),
+          child: _buildServiceCard(services[index], compact: true),
+        );
       },
     );
   }
 
   Widget _buildListView() {
-    return ListView.builder(
+    return ListView.separated(
       controller: _scrollController,
-      padding: const EdgeInsets.all(12),
+      padding: const EdgeInsets.fromLTRB(
+        AppSpacing.md,
+        AppSpacing.sm,
+        AppSpacing.md,
+        AppSpacing.xxxl,
+      ),
+      physics: const AlwaysScrollableScrollPhysics(),
       itemCount: services.length + (isLoadingMore ? 1 : 0),
+      separatorBuilder: (_, _) => const SizedBox(height: AppSpacing.md),
       itemBuilder: (context, index) {
-        if (index == services.length) return const Padding(
-          padding: EdgeInsets.symmetric(vertical: 16),
-          child: Center(child: CircularProgressIndicator()),
+        if (index >= services.length) {
+          return const Padding(
+            padding: EdgeInsets.symmetric(vertical: AppSpacing.lg),
+            child: AppLoader(),
+          );
+        }
+        return FadeSlideIn(
+          delay: AppMotion.staggerFor(index),
+          child: _buildServiceCard(services[index]),
         );
-        return _buildServiceCard(services[index]);
       },
     );
   }
 
-  Widget _buildServiceCard(dynamic service) {
-    final attributes = service['attributes'] ?? {};
-    final vendor = service['vendor'] ?? {};
-
-    final String vendorServiceId = (service['id'] ?? '').toString();
-    final String businessName = (vendor['businessName'] ?? attributes['vendor_name'] ?? attributes['Name'] ?? '').toString();
-    final String city = (vendor['city'] ?? attributes['city'] ?? attributes['address'] ?? '').toString();
-    final String phone = (vendor['phone'] ?? attributes['Phone'] ?? '').toString();
-
-    // rating
-    final double rating = double.tryParse((attributes['rating'] ?? attributes['averageRating'] ?? '0').toString().replaceAll(',', '')) ?? 0.0;
-
-    // price parsing
-    String vegRaw = (attributes['veg_price'] ?? attributes['PriceRange'] ?? attributes['vegPrice'] ?? '').toString();
-    vegRaw = vegRaw.replaceAll(',', '').replaceAll(RegExp(r'[^0-9.]'), '');
-    final priceValue = double.tryParse(vegRaw) ?? 0.0;
-
-    String priceText = priceValue > 0 ? '₹${priceValue.toInt()} / Day' : '-';
-
-    // media handling: API sometimes returns null media; try attributes.Portfolio or media list
+  /// Resolves the first usable image for a service. Unchanged field priority —
+  /// media list → media string → media.coverImage → attributes.Portfolio.
+  String _resolveImageUrl(dynamic service, Map attributes) {
     String imageUrl = '';
     final media = service['media'];
     if (media != null) {
@@ -688,220 +942,285 @@ class _VendorServicesScreenState extends State<VendorServicesScreen> {
       }
     }
 
-    // fallback to attributes.Portfolio or happywedz_url
     if (imageUrl.isEmpty) {
-      final portfolio = attributes['Portfolio'] ?? attributes['portfolio_urls'] ?? attributes['portfolio'] ?? '';
+      final portfolio =
+          attributes['Portfolio'] ??
+          attributes['portfolio_urls'] ??
+          attributes['portfolio'] ??
+          '';
       if (portfolio is String && portfolio.isNotEmpty) {
         // portfolio might be pipe separated; take first
         imageUrl = portfolio.split('|').first;
       }
     }
 
-    if (imageUrl.isEmpty) imageUrl = 'https://via.placeholder.com/600x400?text=No+Image';
+    return imageUrl;
+  }
 
-    return GestureDetector(
-      onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => VendorDetailsScreen(service: service))),
-      child: Container(
-        decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(12),
-          boxShadow: [BoxShadow(color: Colors.black12, blurRadius: 6, offset: const Offset(0, 2))],
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            // Image with wishlist & rating overlay
-            ClipRRect(
-              borderRadius: const BorderRadius.only(topLeft: Radius.circular(12), topRight: Radius.circular(12)),
-              child: Stack(
-                children: [
-                  AspectRatio(
-                    aspectRatio: 16 / 9,
-                    child: Image.network(
-                      imageUrl,
-                      fit: BoxFit.cover,
-                      width: double.infinity,
-                      errorBuilder: (context, error, stackTrace) => Container(
-                        color: Colors.grey[200],
-                        child: const Center(child: Icon(Icons.broken_image, size: 48, color: Colors.grey)),
-                      ),
-                    ),
-                  ),
-                  Positioned(
-                    right: 8,
-                    top: 8,
-                    child: GestureDetector(
-                      onTap: () => _toggleFavourite(vendorServiceId),
-                      child: CircleAvatar(
-                        backgroundColor: Colors.white.withOpacity(0.9),
-                        child: Icon(
-                          favouriteVendors.contains(vendorServiceId) ? Icons.favorite : Icons.favorite_border,
-                          color: Colors.pink,
-                        ),
-                      ),
-                    ),
-                  ),
-                  Positioned(
-                    left: 8,
-                    bottom: 8,
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                      decoration: BoxDecoration(color: Colors.black54, borderRadius: BorderRadius.circular(6)),
-                      child: Row(
-                        children: [
-                          const Icon(Icons.location_on, color: Colors.white, size: 14),
-                          const SizedBox(width: 6),
-                          SizedBox(
-                            width: 140,
-                            child: Text(city, style: const TextStyle(color: Colors.white, fontSize: 12), overflow: TextOverflow.ellipsis),
-                          )
-                        ],
-                      ),
-                    ),
-                  ),
-                  Positioned(
-                    right: 8,
-                    bottom: 8,
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                      decoration: BoxDecoration(color: Colors.green.shade700, borderRadius: BorderRadius.circular(6)),
-                      child: Row(
-                        children: [
-                          const Icon(Icons.star, color: Colors.white, size: 12),
-                          const SizedBox(width: 6),
-                          Text(rating.toStringAsFixed(1), style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
-                        ],
-                      ),
-                    ),
-                  )
-                ],
-              ),
-            ),
+  Widget _buildServiceCard(dynamic service, {bool compact = false}) {
+    final attributes = service['attributes'] ?? {};
+    final vendor = service['vendor'] ?? {};
 
-            // Details
-            Padding(
-              padding: const EdgeInsets.all(10.0),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(businessName, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold), maxLines: 1, overflow: TextOverflow.ellipsis),
-                  const SizedBox(height: 6),
-                  Row(
-                    children: [
-                      Expanded(child: Text(city, style: const TextStyle(color: Colors.grey), maxLines: 1, overflow: TextOverflow.ellipsis)),
-                      const SizedBox(width: 8),
-                      Text(priceText, style: const TextStyle(color: Colors.pink, fontWeight: FontWeight.bold)),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Row(
-                        children: [
-                          GestureDetector(onTap: () => _launchPhone(phone), child: _smallAction(Icon(Icons.call, color: Colors.green), 'Call')),
-                          const SizedBox(width: 8),
-                          GestureDetector(
-                            onTap: () => _launchWhatsApp(phone),
-                            child: _smallAction(
-                              Image.asset(
-                                'assets/whatsapp.png',
-                                height: 30,
-                                width: 30,
-                              ),
-                              'WhatsApp',
-                            ),
-                          ),
+    final String vendorServiceId = (service['id'] ?? '').toString();
+    final String businessName =
+        (vendor['businessName'] ??
+                attributes['vendor_name'] ??
+                attributes['Name'] ??
+                '')
+            .toString();
+    final String city =
+        (vendor['city'] ?? attributes['city'] ?? attributes['address'] ?? '')
+            .toString();
+    final String phone = (vendor['phone'] ?? attributes['Phone'] ?? '')
+        .toString();
 
-                          const SizedBox(width: 8),
-                          GestureDetector(onTap: () => _openChat(vendor['id']?.toString() ?? '', businessName), child: _smallAction(Icon(Icons.message, color: Colors.blue), 'Message')),
-                        ],
-                      ),
-                      // ElevatedButton(
-                      //   onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => VendorDetailsScreen(service: service))),
-                      //   style: ElevatedButton.styleFrom(backgroundColor: Colors.pink),
-                      //   child: const Text('View'),
-                      // )
-                    ],
-                  )
-                ],
-              ),
-            )
-          ],
-        ),
+    // rating
+    final double rating =
+        double.tryParse(
+          (attributes['rating'] ?? attributes['averageRating'] ?? '0')
+              .toString()
+              .replaceAll(',', ''),
+        ) ??
+        0.0;
+
+    // price parsing
+    String vegRaw =
+        (attributes['veg_price'] ??
+                attributes['PriceRange'] ??
+                attributes['vegPrice'] ??
+                '')
+            .toString();
+    vegRaw = vegRaw.replaceAll(',', '').replaceAll(RegExp(r'[^0-9.]'), '');
+    final priceValue = double.tryParse(vegRaw) ?? 0.0;
+
+    final String priceText = priceValue > 0
+        ? '₹${priceValue.toInt()} / Day'
+        : '—';
+
+    final imageUrl = _resolveImageUrl(service, attributes);
+
+    void openDetails() => Navigator.push(
+      context,
+      AnimatedPageRoute(
+        page: VendorDetailsScreen(service: service),
+        style: PageTransitionStyle.slideRight,
       ),
     );
-  }
 
-  Widget _smallAction(Widget icon, String label) {
-    return Column(
-      children: [
-        CircleAvatar(backgroundColor: Colors.grey.shade100, child: icon),
-        const SizedBox(height: 4),
-        Text(label, style: const TextStyle(fontSize: 11, color: Colors.black54)),
-      ],
-    );
-  }
-
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: Colors.grey.shade50,
-      body: SafeArea(
-        child: Column(
-          children: [
-            _buildAppBar(),
-            const SizedBox(height: 8),
-            _buildSearchBar(),
-            const SizedBox(height: 8),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12.0),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.end,
-                children: [
-                  // Text('${services.length} results', style: const TextStyle(color: Colors.black54)),
-                  TextButton.icon(onPressed: _openFilterSheet, icon: const Icon(Icons.filter_list), label: const Text('Filters'))
-                ],
+    return AppCard(
+      onTap: openDetails,
+      padding: EdgeInsets.zero,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          // Image with wishlist, city and rating overlays.
+          Stack(
+            children: [
+              NetworkImageWidget(
+                url: imageUrl,
+                aspectRatio: 16 / 9,
+                width: double.infinity,
+                borderRadius: const BorderRadius.vertical(
+                  top: Radius.circular(AppRadii.lg),
+                ),
+                memCacheWidth: compact ? 420 : 720,
+                scrim: true,
               ),
-            ),
-            Expanded(
-              child: RefreshIndicator(
-                color: Colors.pink,
-                onRefresh: () async {
-                  await fetchServices();
-                },
-                child: isLoading
-                    ? const Center(child: CircularProgressIndicator())
-                    : services.isEmpty
-                    ? ListView( // Required because RefreshIndicator needs scrollable widget
-                  children: const [
-                    SizedBox(height: 200),
-                    Center(child: Text('No services found')),
+              Positioned(
+                right: AppSpacing.sm,
+                top: AppSpacing.sm,
+                child: FavoriteButton(
+                  isFavorite: favouriteVendors.contains(vendorServiceId),
+                  onTap: () => _toggleFavourite(vendorServiceId),
+                ),
+              ),
+              if (city.trim().isNotEmpty)
+                Positioned(
+                  left: AppSpacing.sm,
+                  bottom: AppSpacing.sm,
+                  right: rating > 0 ? 72 : AppSpacing.sm,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(
+                        Icons.location_on_rounded,
+                        color: Colors.white,
+                        size: 13,
+                      ),
+                      const SizedBox(width: AppSpacing.xxs),
+                      Flexible(
+                        child: Text(
+                          city,
+                          style: AppText.caption.copyWith(color: Colors.white),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              if (rating > 0)
+                Positioned(
+                  right: AppSpacing.sm,
+                  bottom: AppSpacing.sm,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: AppSpacing.sm,
+                      vertical: 3,
+                    ),
+                    decoration: BoxDecoration(
+                      color: AppColors.successDark,
+                      borderRadius: AppRadii.rSm,
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(
+                          Icons.star_rounded,
+                          color: Colors.white,
+                          size: 12,
+                        ),
+                        const SizedBox(width: 3),
+                        Text(
+                          rating.toStringAsFixed(1),
+                          style: AppText.caption.copyWith(
+                            color: Colors.white,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+            ],
+          ),
+
+          // Details
+          Padding(
+            padding: const EdgeInsets.all(AppSpacing.md),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  businessName.isEmpty ? 'Vendor' : businessName,
+                  style: AppText.cardTitle,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                const SizedBox(height: AppSpacing.xxs),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        city.isEmpty ? '—' : city,
+                        style: AppText.cardSubtitle,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    const SizedBox(width: AppSpacing.sm),
+                    Text(
+                      priceText,
+                      style: compact ? AppText.priceSm : AppText.price,
+                      maxLines: 1,
+                    ),
                   ],
-                )
-                    : isList
-                    ? _buildListView()
-                    : _buildGridView(),
+                ),
 
-              ),
+                // The action row is list-only: in the grid there is not enough
+                // height for it, and cramming it in caused overflow.
+                if (!compact) ...[
+                  const SizedBox(height: AppSpacing.md),
+                  Row(
+                    children: [
+                      _ActionChip(
+                        icon: const Icon(
+                          Icons.call_rounded,
+                          color: AppColors.successDark,
+                          size: 18,
+                        ),
+                        label: 'Call',
+                        onTap: () => _launchPhone(phone),
+                      ),
+                      const SizedBox(width: AppSpacing.md),
+                      _ActionChip(
+                        icon: Image.asset(
+                          'assets/whatsapp.png',
+                          height: 20,
+                          width: 20,
+                        ),
+                        label: 'WhatsApp',
+                        onTap: () => _launchWhatsApp(phone),
+                      ),
+                      const SizedBox(width: AppSpacing.md),
+                      _ActionChip(
+                        icon: const Icon(
+                          Icons.chat_bubble_outline_rounded,
+                          color: AppColors.info,
+                          size: 18,
+                        ),
+                        label: 'Message',
+                        onTap: () => _openChat(
+                          vendor['id']?.toString() ?? '',
+                          businessName,
+                        ),
+                      ),
+                      const Spacer(),
+                      PremiumButton.text(
+                        label: 'View',
+                        onPressed: openDetails,
+                        size: PremiumButtonSize.small,
+                      ),
+                    ],
+                  ),
+                ],
+              ],
             ),
-
-            // Expanded(
-            //   child: isLoading
-            //       ? const Center(child: CircularProgressIndicator())
-            //       : services.isEmpty
-            //       ? const Center(child: Text('No services found'))
-            //       : isList
-            //       ? _buildGridView()
-            //       : _buildListView(),
-            // )
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }
 }
+
+/// Small circular icon + caption used for the call / WhatsApp / message row.
+class _ActionChip extends StatelessWidget {
+  const _ActionChip({
+    required this.icon,
+    required this.label,
+    required this.onTap,
+  });
+
+  final Widget icon;
+  final String label;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Pressable(
+      onTap: onTap,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            height: 36,
+            width: 36,
+            decoration: const BoxDecoration(
+              color: AppColors.background,
+              shape: BoxShape.circle,
+            ),
+            child: Center(child: icon),
+          ),
+          const SizedBox(height: AppSpacing.xxs),
+          Text(label, style: AppText.caption),
+        ],
+      ),
+    );
+  }
+}
+
 
 // class VendorServicesScreen extends StatefulWidget {
 //   final String subcategoryName;
@@ -1047,7 +1366,7 @@ class _VendorServicesScreenState extends State<VendorServicesScreen> {
 //       child: Container(
 //         padding: const EdgeInsets.symmetric(horizontal: 16.0),
 //         decoration: BoxDecoration(
-//           color: Colors.white.withOpacity(0.9),
+//           color: Colors.white.withValues(alpha: 0.9),
 //           borderRadius: BorderRadius.circular(25),
 //         ),
 //         child: const TextField(
@@ -1133,7 +1452,7 @@ class _VendorServicesScreenState extends State<VendorServicesScreen> {
 //           borderRadius: BorderRadius.circular(8),
 //           boxShadow: [
 //             BoxShadow(
-//               color: Colors.black.withOpacity(0.08),
+//               color: Colors.black.withValues(alpha: 0.08),
 //               blurRadius: 8,
 //               offset: const Offset(0, 2),
 //             ),
@@ -1169,7 +1488,7 @@ class _VendorServicesScreenState extends State<VendorServicesScreen> {
 //                     padding:
 //                     const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
 //                     decoration: BoxDecoration(
-//                       color: Colors.black.withOpacity(0.6),
+//                       color: Colors.black.withValues(alpha: 0.6),
 //                       borderRadius: BorderRadius.circular(4),
 //                     ),
 //                     child: Row(
@@ -1227,7 +1546,7 @@ class _VendorServicesScreenState extends State<VendorServicesScreen> {
 //                     child: Container(
 //                       padding: const EdgeInsets.all(6),
 //                       decoration: BoxDecoration(
-//                         color: Colors.white.withOpacity(0.85),
+//                         color: Colors.white.withValues(alpha: 0.85),
 //                         shape: BoxShape.circle,
 //                       ),
 //                       child: Icon(
@@ -1459,7 +1778,8 @@ class _VendorServicesScreenState extends State<VendorServicesScreen> {
 
 class VendorDetailsScreen extends StatefulWidget {
   final dynamic service;
-  const VendorDetailsScreen({Key? key, required this.service}) : super(key: key);
+  final String? slug;
+  const VendorDetailsScreen({Key? key, this.service, this.slug}) : super(key: key);
 
   @override
   State<VendorDetailsScreen> createState() => _VendorDetailsScreenState();
@@ -1470,9 +1790,9 @@ class _VendorDetailsScreenState extends State<VendorDetailsScreen>
   final CarouselSliderController _controller = CarouselSliderController();
   int _currentCarouselIndex = 0;
   bool _aboutExpanded = false;
-  DateTime? _selectedDate;
-  bool _isShortlisted = false;
   String? currentUserId;
+  bool isPageLoading = false;
+  dynamic fetchedService;
 
   // Reviews
   bool isReviewsLoading = false;
@@ -1495,15 +1815,142 @@ class _VendorDetailsScreenState extends State<VendorDetailsScreen>
     super.initState();
     loadFavouritesFromLocal();
     _loadCurrentUser();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      fetchReviewsFromApi();
+
+    String? serviceId;
+    if (widget.service != null) {
+      final idVal = widget.service['id'] ?? widget.service['vendor_services_id'] ?? widget.service['attributes']?['id'];
+      if (idVal != null) {
+        serviceId = idVal.toString();
+      }
+    }
+
+    if (serviceId != null && serviceId.isNotEmpty) {
+      fetchServiceById(serviceId);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        fetchReviewsFromApi();
+      });
+      checkClaimStatus();
+    } else if (widget.slug != null && widget.slug!.isNotEmpty) {
+      fetchServiceBySlug(widget.slug!);
+    } else {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        fetchReviewsFromApi();
+      });
+      checkClaimStatus();
+    }
+  }
+
+  Future<void> fetchServiceById(String id) async {
+    final bool showFullPageLoader = widget.service == null || widget.service.isEmpty;
+
+    if (showFullPageLoader) {
+      setState(() {
+        isPageLoading = true;
+      });
+    }
+
+    try {
+      final url = Uri.parse('${ApiConfig.apiBase}/vendor-services/$id');
+      final response = await http.get(url, headers: {'Accept': 'application/json'});
+      if (response.statusCode == 200) {
+        final bodyData = jsonDecode(response.body);
+        if (bodyData is Map) {
+          setState(() {
+            fetchedService = bodyData;
+          });
+          // Re-trigger review and claim check with the full fetched data
+          fetchReviewsFromApi();
+          checkClaimStatus();
+        }
+      }
+    } catch (e) {
+      debugPrint("Error fetching by ID: $e");
+    }
+
+    if (showFullPageLoader) {
+      setState(() {
+        isPageLoading = false;
+      });
+    }
+  }
+
+  Future<void> fetchServiceBySlug(String slug) async {
+    setState(() {
+      isPageLoading = true;
     });
-    checkClaimStatus();
+
+    // 1. Try to extract ID from slug (ends with -[id])
+    String? serviceId;
+    final parts = slug.split('-');
+    if (parts.isNotEmpty) {
+      final lastPart = parts.last;
+      if (int.tryParse(lastPart) != null) {
+        serviceId = lastPart;
+      }
+    }
+
+    dynamic foundService;
+
+    if (serviceId != null) {
+      try {
+        final url = Uri.parse('${ApiConfig.apiBase}/vendor-services/$serviceId');
+        final response = await http.get(url, headers: {'Accept': 'application/json'});
+        if (response.statusCode == 200) {
+          final bodyData = jsonDecode(response.body);
+          if (bodyData is Map) {
+            foundService = bodyData;
+          }
+        }
+      } catch (e) {
+        debugPrint("Error fetching by ID: $e");
+      }
+    }
+
+    // 2. If not found, try searching by slug
+    if (foundService == null) {
+      try {
+        final url = Uri.parse('${ApiConfig.apiBase}/vendor-services?search=$slug');
+        final response = await http.get(url, headers: {'Accept': 'application/json'});
+        if (response.statusCode == 200) {
+          final bodyData = jsonDecode(response.body);
+          final dataList = bodyData['data'];
+          if (dataList is List && dataList.isNotEmpty) {
+            // Find matching slug
+            foundService = dataList.firstWhere(
+              (element) {
+                final elemSlug = element['slug']?.toString() ?? element['attributes']?['slug']?.toString() ?? '';
+                return elemSlug.toLowerCase() == slug.toLowerCase();
+              },
+              orElse: () => dataList.first,
+            );
+          }
+        }
+      } catch (e) {
+        debugPrint("Error fetching by slug search: $e");
+      }
+    }
+
+    if (foundService != null) {
+      setState(() {
+        fetchedService = foundService;
+        isPageLoading = false;
+      });
+      // Now that the service is loaded, trigger review fetch and claim status check
+      fetchReviewsFromApi();
+      checkClaimStatus();
+    } else {
+      setState(() {
+        isPageLoading = false;
+      });
+    }
   }
   Future<void> checkClaimStatus() async {
+    final service = fetchedService ?? widget.service;
+    if (service == null || service['id'] == null) return;
+
     final url = Uri.parse(
-        "https://happywedz.com/api/business/claims/check-status?"
-            "vendor_id=${widget.service['id']}&vendor_subcategory_data_id=${widget.service['vendor_subcategory_id']}"
+        "${ApiConfig.apiBase}/business/claims/check-status?"
+            "vendor_id=${service['id']}&vendor_subcategory_data_id=${service['vendor_subcategory_id']}"
     );
 
     try {
@@ -1524,7 +1971,7 @@ class _VendorDetailsScreenState extends State<VendorDetailsScreen>
         setState(() => isClaimLoading = false);
       }
     } catch (e) {
-      print("STATUS ERROR: $e");
+      debugPrint("STATUS ERROR: $e");
       setState(() => isClaimLoading = false);
     }
   }
@@ -1547,13 +1994,13 @@ class _VendorDetailsScreenState extends State<VendorDetailsScreen>
     }
 
     if (url.startsWith('/uploads/')) {
-      return "https://happywedzbackend.happywedz.com$url";
+      return "${ApiConfig.backendBaseUrl}$url";
     }
 
     return url;
   }
 
-  List<String> extractImages(dynamic media, dynamic vendor) {
+  List<String> extractImages(dynamic media, dynamic vendor, dynamic attributes, bool imageExists) {
     final Set<String> images = {};
 
     void add(String? url) {
@@ -1564,24 +2011,36 @@ class _VendorDetailsScreenState extends State<VendorDetailsScreen>
       }
     }
 
-    // media as List
-    if (media is List) {
-      for (final item in media) {
-        if (item is String) {
-          add(item);
-        } else if (item is Map) {
-          add(item['original_url']);
-          add(item['url']);
-          add(item['thumb']);
+    if (imageExists) {
+      // media as List
+      if (media is List) {
+        for (final item in media) {
+          if (item is String) {
+            add(item);
+          } else if (item is Map) {
+            add(item['original_url']);
+            add(item['url']);
+            add(item['thumb']);
+          }
         }
       }
-    }
 
-    // media as Map
-    if (media is Map) {
-      add(media['original_url']);
-      add(media['url']);
-      add(media['coverImage']);
+      // media as Map
+      if (media is Map) {
+        add(media['original_url']);
+        add(media['url']);
+        add(media['coverImage']);
+      }
+
+      // portfolio fallback from attributes
+      if (images.isEmpty && attributes is Map) {
+        final portfolio = attributes['Portfolio'] ?? attributes['portfolio_urls'] ?? attributes['portfolio'] ?? '';
+        if (portfolio is String && portfolio.isNotEmpty) {
+          for (final item in portfolio.split('|')) {
+            add(item);
+          }
+        }
+      }
     }
 
     // fallback to vendor profile image
@@ -1601,7 +2060,6 @@ class _VendorDetailsScreenState extends State<VendorDetailsScreen>
 
   List<Map<String, String>> parseArea(String areaRaw) {
     final parts = <String>[];
-    if (areaRaw == null) return [];
     if (areaRaw.trim().isEmpty) return [];
     for (var p in areaRaw.split(RegExp(r',\s*'))) {
       final cleaned = p.trim();
@@ -1634,23 +2092,20 @@ class _VendorDetailsScreenState extends State<VendorDetailsScreen>
 
   Future<void> _call(String phone) async {
     if (phone.isEmpty) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('Phone not available')));
+      AppSnackbar.info(context, 'Phone number not available for this vendor.');
       return;
     }
     final uri = Uri(scheme: 'tel', path: phone);
     if (await canLaunchUrl(uri)) {
       await launchUrl(uri);
     } else {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('Cannot make a call')));
+      AppSnackbar.error(context, "We couldn't start the call on this device.");
     }
   }
 
   Future<void> _launchWhatsApp(String phone, {String? text}) async {
     if (phone.isEmpty || phone == '0000000000') {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('WhatsApp not available')));
+      AppSnackbar.info(context, 'WhatsApp is not available for this vendor.');
       return;
     }
     final encoded = Uri.encodeComponent(text ?? "Hi, I'm interested in your services.");
@@ -1658,8 +2113,7 @@ class _VendorDetailsScreenState extends State<VendorDetailsScreen>
     if (await canLaunchUrl(url)) {
       await launchUrl(url, mode: LaunchMode.externalApplication);
     } else {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('Cannot open WhatsApp')));
+      AppSnackbar.error(context, "We couldn't open WhatsApp on this device.");
     }
   }
 
@@ -1668,7 +2122,7 @@ class _VendorDetailsScreenState extends State<VendorDetailsScreen>
   // ---------------------------
   Future<void> fetchReviewsFromApi({int page = 1, int limit = 20}) async {
     // Try to determine vendorId from service passed in
-    final service = widget.service ?? {};
+    final service = fetchedService ?? widget.service ?? {};
     final vendorMap = (service['vendor'] is Map) ? Map<String, dynamic>.from(service['vendor']) : <String, dynamic>{};
     final attributes = (service['attributes'] is Map) ? Map<String, dynamic>.from(service['attributes']) : <String, dynamic>{};
     final String vendorId = (vendorMap['id'] ?? attributes['vendor_id'] ?? '').toString();
@@ -1689,7 +2143,7 @@ class _VendorDetailsScreenState extends State<VendorDetailsScreen>
     try {
       // <-- Adjust endpoint if your backend uses a different path/params -->
       final url = Uri.parse(
-          "https://happywedz.com/api/vendor-reviews?vendorId=$vendorId&page=$page&limit=$limit");
+          "${ApiConfig.apiBase}/vendor-reviews?vendorId=$vendorId&page=$page&limit=$limit");
       final res = await http.get(url, headers: {'Accept': 'application/json'});
 
       if (res.statusCode == 200) {
@@ -1733,120 +2187,80 @@ class _VendorDetailsScreenState extends State<VendorDetailsScreen>
       debugPrint("Reviews API error: $e");
     }
   }
+  /// Claim CTA. The four states (loading / approved / pending / rejected /
+  /// unclaimed) and their navigation targets are unchanged — only the
+  /// presentation moved onto the design system.
   Widget claimButton(String vendorId, String vendorSubcategoryId) {
     if (isClaimLoading) {
-      return ElevatedButton(
-        onPressed: () {},
-        child: SizedBox(
-          height: 16,
-          width: 16,
-          child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
-        ),
-        style: ElevatedButton.styleFrom(
-          backgroundColor: Colors.grey,
-          padding: EdgeInsets.symmetric(vertical: 12),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-        ),
+      return const PremiumButton(
+        label: 'Checking…',
+        isLoading: true,
+        onPressed: null,
       );
     }
 
     // APPROVED
     if (claimStatus == "approved") {
-      return ElevatedButton.icon(
-        onPressed: () {
-          showDialog(
-            context: context,
-            builder: (_) => AlertDialog(
-              title: Text("Business Claim Approved"),
-              content: Text("Your claim is approved. You cannot submit again."),
-              actions: [
-                TextButton(
-                    onPressed: () => Navigator.pop(context),
-                    child: Text("OK"))
-              ],
-            ),
-          );
-        },
-        icon: Icon(Icons.check_circle, color: Colors.white),
-        label: Text("Approved",style: TextStyle(color: Colors.white),),
-        style: ElevatedButton.styleFrom(
-          backgroundColor: Colors.green,
-          padding: EdgeInsets.symmetric(vertical: 12),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+      return _ClaimStatusButton(
+        icon: Icons.verified_rounded,
+        label: 'Approved',
+        color: AppColors.successDark,
+        onTap: () => SuccessPopup.show(
+          context,
+          title: 'Business claim approved',
+          message: 'This business is already claimed and verified.',
         ),
       );
     }
 
     // PENDING
     if (claimStatus == "pending") {
-      return ElevatedButton.icon(
-        onPressed: () {
-          showDialog(
-            context: context,
-            builder: (_) => AlertDialog(
-              title: Text("Pending Review"),
-              content: Text("Your claim is under review."),
-              actions: [
-                TextButton(
-                    onPressed: () => Navigator.pop(context),
-                    child: Text("OK"))
-              ],
-            ),
-          );
-        },
-        icon: Icon(Icons.hourglass_top, color: Colors.white),
-        label: Text("Pending",style: TextStyle(color: Colors.white),),
-        style: ElevatedButton.styleFrom(
-          backgroundColor: Colors.orange,
-          padding: EdgeInsets.symmetric(vertical: 12),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+      return _ClaimStatusButton(
+        icon: Icons.hourglass_top_rounded,
+        label: 'Pending',
+        color: AppColors.warning,
+        onTap: () => SuccessPopup.show(
+          context,
+          title: 'Claim under review',
+          message:
+              'We are reviewing your claim. You will hear from us shortly.',
         ),
       );
     }
 
     // REJECTED
     if (claimStatus == "rejected") {
-      return ElevatedButton.icon(
-        onPressed: () {
-          Navigator.push(
-            context,
-            MaterialPageRoute(
-              builder: (_) => BusinessClaimForm(
-                vendorId: vendorId,
-                vendorSubcategoryId: vendorSubcategoryId,
-              ),
+      return _ClaimStatusButton(
+        icon: Icons.refresh_rounded,
+        label: 'Resubmit claim',
+        color: AppColors.error,
+        onTap: () => Navigator.push(
+          context,
+          AnimatedPageRoute(
+            page: BusinessClaimForm(
+              vendorId: vendorId,
+              vendorSubcategoryId: vendorSubcategoryId,
             ),
-          );
-        },
-        icon: Icon(Icons.cancel, color: Colors.white),
-        label: Text("Rejected – Resubmit",style: TextStyle(color: Colors.white),),
-        style: ElevatedButton.styleFrom(
-          backgroundColor: Colors.red,
-          padding: EdgeInsets.symmetric(vertical: 12),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+            style: PageTransitionStyle.slideUp,
+          ),
         ),
       );
     }
 
     // DEFAULT — SHOW CLAIM FORM BUTTON
-    return ElevatedButton.icon(
-      onPressed: () {
-        Navigator.push(
-          context,
-          MaterialPageRoute(
-            builder: (_) => BusinessClaimForm(
-              vendorId: vendorId,
-              vendorSubcategoryId: vendorSubcategoryId,
-            ),
+    return PremiumButton(
+      label: 'Claim Your Business',
+      icon: Icons.business_center_outlined,
+      size: PremiumButtonSize.medium,
+      onPressed: () => Navigator.push(
+        context,
+        AnimatedPageRoute(
+          page: BusinessClaimForm(
+            vendorId: vendorId,
+            vendorSubcategoryId: vendorSubcategoryId,
           ),
-        );
-      },
-      icon: Icon(Icons.business_center_outlined, color: Colors.white),
-      label: Text("Claim Your Business",style: TextStyle(color: Colors.white),),
-      style: ElevatedButton.styleFrom(
-        backgroundColor: Colors.pink,
-        padding: EdgeInsets.symmetric(vertical: 12),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+          style: PageTransitionStyle.slideUp,
+        ),
       ),
     );
   }
@@ -1875,9 +2289,7 @@ class _VendorDetailsScreenState extends State<VendorDetailsScreen>
 
   Future<void> toggleWishlist(String vendorServiceId) async {
     if (currentUserId == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Please sign in to manage wishlist')),
-      );
+      AppSnackbar.info(context, 'Please sign in to manage your wishlist.');
       return;
     }
 
@@ -1899,7 +2311,7 @@ class _VendorDetailsScreenState extends State<VendorDetailsScreen>
       final token = prefs.getString('auth_token') ?? '';
       if (token.isEmpty) return;
 
-      final url = Uri.parse('https://happywedz.com/api/wishlist/toggle');
+      final url = Uri.parse('${ApiConfig.apiBase}/wishlist/toggle');
       final body = jsonEncode({
         'user_id': currentUserId.toString(),
         'vendor_services_id': vendorServiceId,
@@ -1913,9 +2325,41 @@ class _VendorDetailsScreenState extends State<VendorDetailsScreen>
         },
         body: body,
       );
+
+      if (!mounted) return;
+
+      if (res.statusCode == 200) {
+        AppSnackbar.success(
+          context,
+          isFav ? 'Removed from your wishlist.' : 'Saved to your wishlist.',
+        );
+      } else {
+        _revertFavourite(vendorServiceId, wasFavourite: isFav);
+        AppSnackbar.error(
+          context,
+          res.statusCode == 401
+              ? 'Session expired. Please log in again.'
+              : "We couldn't update your wishlist. Please try again.",
+        );
+      }
     } catch (e) {
-      print("Wishlist API error: $e");
+      debugPrint("Wishlist API error: $e");
+      if (!mounted) return;
+      _revertFavourite(vendorServiceId, wasFavourite: isFav);
+      AppSnackbar.error(context, AppErrorMessage.bodyFor(e));
     }
+  }
+
+  /// Undoes an optimistic wishlist toggle when the request did not land.
+  void _revertFavourite(String vendorServiceId, {required bool wasFavourite}) {
+    setState(() {
+      if (wasFavourite) {
+        favouriteVendors.add(vendorServiceId);
+      } else {
+        favouriteVendors.remove(vendorServiceId);
+      }
+    });
+    saveFavouritesToLocal();
   }
 
 
@@ -1925,9 +2369,7 @@ class _VendorDetailsScreenState extends State<VendorDetailsScreen>
       List<ImageProvider> images,
       ) {
     if (images.length < 2) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('360° view not available')),
-      );
+      AppSnackbar.info(context, 'A 360° view is not available for this vendor.');
       return;
     }
 
@@ -2009,8 +2451,15 @@ class _VendorDetailsScreenState extends State<VendorDetailsScreen>
   // ---------------------------
   @override
   Widget build(BuildContext context) {
-    final service = widget.service ?? <String, dynamic>{};
-    final String vendorServiceId = service['id'].toString();
+    if (isPageLoading) {
+      return Scaffold(
+        backgroundColor: AppColors.background,
+        body: SafeArea(child: Skeletons.detail(heroHeight: 300)),
+      );
+    }
+
+    final service = fetchedService ?? widget.service ?? <String, dynamic>{};
+    final String vendorServiceId = (service['id'] ?? '').toString();
 
     final attributes = (service['attributes'] is Map) ? Map<String, dynamic>.from(service['attributes']) : <String, dynamic>{};
     final vendor = (service['vendor'] is Map) ? Map<String, dynamic>.from(service['vendor']) : <String, dynamic>{};
@@ -2026,8 +2475,10 @@ class _VendorDetailsScreenState extends State<VendorDetailsScreen>
     //   }
     // }
     // if (images.isEmpty) images.add('https://via.placeholder.com/1200x700?text=No+Image');
-    final List<String> images = extractImages(service['media'], vendor);
-    print("IMAGES COUNT: ${images.length}");
+    final rawImageExists = service['image_exists'] ?? attributes['image_exists'];
+    final bool imageExists = rawImageExists != false && rawImageExists != 'false';
+    final List<String> images = extractImages(service['media'], vendor, attributes, imageExists);
+    debugPrint("IMAGES COUNT: ${images.length}");
     images.forEach(print);
 
     final String vendorId = (vendor['id'] ?? attributes['vendor_id'] ?? '').toString();
@@ -2039,11 +2490,10 @@ class _VendorDetailsScreenState extends State<VendorDetailsScreen>
     final String about = aboutRaw.replaceAll(r'\n', '').replaceAll(r'\"', '"').replaceAll(r'\\', '').trim();
     final String phone = (vendor['phone'] ?? attributes['Phone'] ?? '').toString();
 
-    print("Vendor ID: $vendorId");
-    print("Vendor Subcategory ID: $vendorSubcategoryId");
+    debugPrint("Vendor ID: $vendorId");
+    debugPrint("Vendor Subcategory ID: $vendorSubcategoryId");
     final double rating =
         double.tryParse((vendor['rating'] ?? attributes['rating'] ?? apiAverageRating ?? '0').toString()) ?? apiAverageRating;
-    final int reviewCount = int.tryParse((vendor['review_count'] ?? attributes['review_count'] ?? apiTotalReviews ?? '0').toString()) ?? apiTotalReviews;
     final String vendorType = (vendor['vendorType']?['name'] ?? attributes['vendor_type'] ?? '').toString();
 
     final String vegPrice = (attributes['veg_price'] ?? '').toString();
@@ -2051,8 +2501,6 @@ class _VendorDetailsScreenState extends State<VendorDetailsScreen>
 
     final seatingList = parseArea((attributes['area'] ?? ''));
 
-    // Visual theme colors
-    final primaryAccent = Colors.pink.shade600;
 
     // // Parse lat & lng carefully (they might be num or String)
     // dynamic latRaw = attributes['latitude'] ?? attributes['lat'] ?? attributes['Latitude'] ?? attributes['LATITUDE'];
@@ -2122,7 +2570,7 @@ class _VendorDetailsScreenState extends State<VendorDetailsScreen>
     if (latRaw is String) latitude ??= double.tryParse(latRaw.trim());
     if (lngRaw is String) longitude ??= double.tryParse(lngRaw.trim());
 
-    print("✅ FINAL LAT LNG => $latitude , $longitude");
+    debugPrint("✅ FINAL LAT LNG => $latitude , $longitude");
 
     Future<void> openMap(double lat, double lng) async {
       final Uri geoUri = Uri.parse("geo:$lat,$lng?q=$lat,$lng");
@@ -2135,8 +2583,6 @@ class _VendorDetailsScreenState extends State<VendorDetailsScreen>
         await launchUrl(webUrl, mode: LaunchMode.externalApplication);
       }
     }
-    final String? panoramaImage = attributes['panorama_image'] as String?;
-    final bool hasPanorama = panoramaImage != null && panoramaImage.isNotEmpty;
 
 
 
@@ -2146,43 +2592,27 @@ class _VendorDetailsScreenState extends State<VendorDetailsScreen>
         child: Column(
           children: [
             Expanded(
-              child: SingleChildScrollView(
+              child: CustomScrollView(
                 physics: const BouncingScrollPhysics(),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    // Top bar overlay on carousel
-                    Stack(
+                slivers: [
+                  // ---------------- HERO ----------------
+                  SliverToBoxAdapter(
+                    child: Stack(
                       children: [
-                        // Carousel
                         CarouselSlider.builder(
                           carouselController: _controller,
                           itemCount: images.length,
                           itemBuilder: (context, index, real) {
                             final img = images[index];
-                            return ClipRRect(
+                            return NetworkImageWidget(
+                              url: img,
+                              width: double.infinity,
+                              height: 300,
+                              memCacheWidth: 1080,
+                              scrim: true,
                               borderRadius: const BorderRadius.only(
-                                  bottomLeft: Radius.circular(18), bottomRight: Radius.circular(18)),
-                              child: Image.network(
-                                img,
-                                width: double.infinity,
-                                height: 300,
-                                fit: BoxFit.cover,
-                                loadingBuilder: (ctx, child, prog) {
-                                  if (prog == null) return child;
-                                  return Container(
-                                    height: 300,
-                                    color: Colors.grey.shade200,
-                                    child: const Center(child: CircularProgressIndicator()),
-                                  );
-                                },
-                                errorBuilder: (ctx, e, st) {
-                                  return Container(
-                                    height: 300,
-                                    color: Colors.grey.shade300,
-                                    child: const Center(child: Icon(Icons.broken_image, size: 48)),
-                                  );
-                                },
+                                bottomLeft: Radius.circular(22),
+                                bottomRight: Radius.circular(22),
                               ),
                             );
                           },
@@ -2190,559 +2620,581 @@ class _VendorDetailsScreenState extends State<VendorDetailsScreen>
                             height: 300,
                             viewportFraction: 1,
                             autoPlay: images.length > 1,
-                            onPageChanged: (i, r) => setState(() => _currentCarouselIndex = i),
+                            onPageChanged: (i, r) =>
+                                setState(() => _currentCarouselIndex = i),
                           ),
                         ),
-                        // Positioned(
-                        //   right: 16,
-                        //   bottom: 20,
-                        //   child: ElevatedButton.icon(
-                        //     style: ElevatedButton.styleFrom(
-                        //       backgroundColor: Colors.black.withOpacity(0.7),
-                        //       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(30)),
-                        //     ),
-                        //     icon: const Icon(Icons.threed_rotation, color: Colors.white),
-                        //     label: const Text("360° View", style: TextStyle(color: Colors.white)),
-                        //     onPressed: () {
-                        //       final List<ImageProvider> providers =
-                        //       images.map((e) => NetworkImage(e)).toList();
-                        //
-                        //       open360Viewer(context, providers);
-                        //     },
-                        //
-                        //
-                        //   ),
-                        // ),
 
                         // Top controls
                         Positioned(
-                          top: 8,
-                          left: 6,
-                          right: 6,
+                          top: AppSpacing.sm,
+                          left: AppSpacing.sm,
+                          right: AppSpacing.md,
                           child: Row(
                             children: [
-                              CircleAvatar(
-                                backgroundColor: Colors.black.withOpacity(0.45),
-                                child: IconButton(
-                                  icon: const Icon(Icons.arrow_back_ios, size: 18, color: Colors.white),
-                                  onPressed: () => Navigator.pop(context),
-                                ),
+                              _GlassIconButton(
+                                icon: Icons.arrow_back_ios_new_rounded,
+                                onTap: () => Navigator.pop(context),
                               ),
                               const Spacer(),
-                              // Share
-                              CircleAvatar(
-                                radius: 20,
-                                backgroundColor: Colors.black.withOpacity(0.45),
-                                child: IconButton(
-                                  icon: const Icon(Icons.share, color: Colors.white, size: 20),
-                                  onPressed: () {
-                                    final shareLink = attributes['URL']?.toString() ?? attributes['url']?.toString() ?? '';
-                                    if (shareLink.isNotEmpty) {
-                                      Share.share(shareLink);
-                                    } else {
-                                      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('No link to share')));
-                                    }
-                                  },
-                                ),
+                              _GlassIconButton(
+                                icon: Icons.share_rounded,
+                                onTap: () {
+                                  final shareLink =
+                                      attributes['URL']?.toString() ??
+                                      attributes['url']?.toString() ??
+                                      '';
+                                  if (shareLink.isNotEmpty) {
+                                    // AUDIT FIX (deprecation): see share_plus 12.
+                                    SharePlus.instance.share(
+                                      ShareParams(text: shareLink),
+                                    );
+                                  } else {
+                                    AppSnackbar.info(
+                                      context,
+                                      'There is no link to share yet.',
+                                    );
+                                  }
+                                },
                               ),
-                              const SizedBox(width: 8),
-                              // WhatsApp icon (asset fallback to Icon)
-                              CircleAvatar(
-                                radius: 20,
-                                backgroundColor: Colors.green.shade600,
-                                child: IconButton(
-                                  icon: Image.asset(
-                                    'assets/icons/whatsapp.png',
-                                    width: 20,
-                                    height: 20,
-                                    errorBuilder: (ctx, e, st) => const Icon(Icons.sms, color: Colors.white),
+                              const SizedBox(width: AppSpacing.sm),
+                              _GlassIconButton(
+                                background: AppColors.successDark,
+                                iconWidget: Image.asset(
+                                  'assets/icons/whatsapp.png',
+                                  width: 18,
+                                  height: 18,
+                                  errorBuilder: (ctx, e, st) => const Icon(
+                                    Icons.chat_rounded,
+                                    color: Colors.white,
+                                    size: 18,
                                   ),
-                                  onPressed: () => _launchWhatsApp(phone),
                                 ),
+                                onTap: () => _launchWhatsApp(phone),
                               ),
-                              const SizedBox(width: 8),
-                              // Wishlist toggle
-                              CircleAvatar(
-                                radius: 20,
-                                backgroundColor: Colors.white.withOpacity(0.85),
-                                child: IconButton(
-                                  icon: Icon(
-                                    favouriteVendors.contains(vendorServiceId)
-                                        ? Icons.bookmark
-                                        : Icons.bookmark_border,
-                                    color: primaryAccent,
-                                  ),
-                                  onPressed: () => toggleWishlist(vendorServiceId),
-                                ),
-
+                              const SizedBox(width: AppSpacing.sm),
+                              _GlassIconButton(
+                                background: Colors.white,
+                                iconColor: AppColors.primary,
+                                icon: favouriteVendors.contains(vendorServiceId)
+                                    ? Icons.bookmark_rounded
+                                    : Icons.bookmark_border_rounded,
+                                onTap: () => toggleWishlist(vendorServiceId),
                               ),
                             ],
                           ),
                         ),
 
-                        // bottom-left overlay info
+                        // Name / city / rating overlay
                         Positioned(
-                          left: 16,
-                          bottom: 16,
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                            decoration: BoxDecoration(
-                              color: Colors.black.withOpacity(0.45),
-                              borderRadius: BorderRadius.circular(12),
-                            ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      vendorName,
-                                      style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700),
-                                    ),
-                                    const SizedBox(height: 2),
-                                    Row(
-                                      children: [
-                                        Icon(Icons.location_on, color: Colors.white.withOpacity(0.85), size: 14),
-                                        const SizedBox(width: 4),
-                                        SizedBox(
-                                          width: 180,
-                                          child: Text(
-                                            city,
-                                            style: const TextStyle(color: Colors.white70, fontSize: 12),
-                                            overflow: TextOverflow.ellipsis,
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ],
-                                ),
-                                const SizedBox(width: 8),
-                                Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                                  decoration: BoxDecoration(
-                                    color: Colors.white,
-                                    borderRadius: BorderRadius.circular(8),
-                                  ),
-                                  child: Row(
-                                    children: [
-                                      Icon(Icons.star, color: Colors.orange.shade700, size: 16),
-                                      const SizedBox(width: 6),
-                                      Text(
-                                        rating > 0 ? rating.toStringAsFixed(1) : (apiAverageRating > 0 ? apiAverageRating.toStringAsFixed(1) : '—'),
-                                        style: const TextStyle(fontWeight: FontWeight.w700),
-                                      ),
-                                    ],
-                                  ),
-                                )
-                              ],
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-
-                    // dots indicator
-                    if (images.length > 1)
-                      Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 8),
-                        child: SingleChildScrollView(
-                          scrollDirection: Axis.horizontal,
+                          left: AppSpacing.lg,
+                          right: AppSpacing.lg,
+                          bottom: AppSpacing.lg,
                           child: Row(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: images.asMap().entries.map((e) {
-                              final active = _currentCarouselIndex == e.key;
-                              return AnimatedContainer(
-                                duration: const Duration(milliseconds: 200),
-                                margin: const EdgeInsets.symmetric(horizontal: 4),
-                                height: 8,
-                                width: active ? 26 : 8,
-                                decoration: BoxDecoration(
-                                  color: active ? Colors.black87 : Colors.grey.shade400,
-                                  borderRadius: BorderRadius.circular(6),
-                                ),
-                              );
-                            }).toList(),
-                          ),
-                        ),
-                      ),
-
-                    // Main content card
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 10),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          // name + actions row
-                          Row(
+                            crossAxisAlignment: CrossAxisAlignment.end,
                             children: [
                               Expanded(
                                 child: Column(
                                   crossAxisAlignment: CrossAxisAlignment.start,
+                                  mainAxisSize: MainAxisSize.min,
                                   children: [
-                                    Text(vendorName, style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold)),
-                                    const SizedBox(height: 6),
-                                    Row(
-                                      children: [
-                                        Icon(Icons.location_on, size: 16, color: Colors.grey.shade700),
-                                        const SizedBox(width: 6),
-                                        Expanded(child: Text('$city ${address.isNotEmpty ? "· $address" : ""}', style: TextStyle(color: Colors.grey.shade700))),
-                                      ],
-                                    )
-                                  ],
-                                ),
-                              ),
-                              const SizedBox(width: 8),
-                              Column(
-                                children: [
-                                  // Price preview
-                                  if (_hasValue(vegPrice) || _hasValue(nonVegPrice))
-                                    Container(
-                                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                                      decoration: BoxDecoration(
+                                    Text(
+                                      vendorName,
+                                      style: AppText.sectionTitle.copyWith(
                                         color: Colors.white,
-                                        borderRadius: BorderRadius.circular(10),
-                                        boxShadow: [BoxShadow(color: Colors.grey.withOpacity(0.08), blurRadius: 6)],
                                       ),
-                                      child: Column(
+                                      maxLines: 2,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                    if (city.trim().isNotEmpty) ...[
+                                      const SizedBox(height: AppSpacing.xxs),
+                                      Row(
                                         children: [
-                                          Text(_hasValue(vegPrice) ? '₹$vegPrice' : _hasValue(nonVegPrice) ? '₹$nonVegPrice' : '--',
-                                              style: const TextStyle(fontWeight: FontWeight.w800)),
-                                          const SizedBox(height: 4),
-                                          const Text('Per plate', style: TextStyle(fontSize: 11, color: Colors.grey)),
+                                          const Icon(
+                                            Icons.location_on_rounded,
+                                            color: Colors.white70,
+                                            size: 14,
+                                          ),
+                                          const SizedBox(
+                                            width: AppSpacing.xxs,
+                                          ),
+                                          Expanded(
+                                            child: Text(
+                                              city,
+                                              style: AppText.caption.copyWith(
+                                                color: Colors.white70,
+                                              ),
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                            ),
+                                          ),
                                         ],
                                       ),
-                                    ),
-                                ],
-                              ),
-                            ],
-                          ),
-
-                          const SizedBox(height: 14),
-
-                          // chips / quick info
-                          Wrap(
-                            spacing: 8,
-                            runSpacing: 8,
-                            children: [
-                              _infoChip(vendorType, Icons.business),
-                              if (_hasValue(vegPrice)) _infoChip('₹$vegPrice / plate', Icons.restaurant),
-                              if (_hasValue(nonVegPrice)) _infoChip('Non-veg ₹$nonVegPrice', Icons.fastfood),
-                              if (seatingList.isNotEmpty) _infoChip('${seatingList.length} spaces', Icons.people),
-                            ],
-                          ),
-
-                          const SizedBox(height: 14),
-
-                          // Claim / contact actions
-                          Row(
-                            children: [
-                              Expanded(child: claimButton(vendorId, vendorSubcategoryId)),
-
-                              // Expanded(
-                              //   child:
-                              //   ElevatedButton.icon(
-                              //
-                              //     onPressed: () {
-                              //       // claim
-                              //       Navigator.push(
-                              //         context,
-                              //         MaterialPageRoute(
-                              //           builder: (_) => BusinessClaimForm(
-                              //             vendorId: vendorId,
-                              //             vendorSubcategoryId: vendorSubcategoryId,
-                              //
-                              //           ),
-                              //         ),
-                              //       );
-                              //
-                              //     },
-                              //     icon: const Icon(Icons.business_center_outlined,color: Colors.white,),
-                              //     label: const Text('Claim Your Business',style: TextStyle(color: Colors.white),),
-                              //     style: ElevatedButton.styleFrom(
-                              //       backgroundColor: primaryAccent,
-                              //       padding: const EdgeInsets.symmetric(vertical: 12),
-                              //       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                              //     ),
-                              //   ),
-                              // ),
-                              const SizedBox(width: 12),
-              Container(
-                decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(10)),
-                child: IconButton(
-                  tooltip: 'View on map',
-                  icon: const Icon(Icons.location_on_sharp),
-                    onPressed: () async {
-                      if (latitude != null && longitude != null) {
-                        await openMap(latitude!, longitude!);
-                      } else if (address.isNotEmpty || city.isNotEmpty) {
-                        final query = Uri.encodeComponent("$vendorName $address $city");
-                        final fallback = Uri.parse(
-                          "geo:0,0?q=$query",
-                        );
-                        await launchUrl(
-                          fallback,
-                          mode: LaunchMode.externalApplication,
-                        );
-                      } else {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(content: Text('Location not available')),
-                        );
-                      }
-                    }
-                ),
-              ),
-                            ],
-                          ),
-
-                          const SizedBox(height: 16),
-
-                          // Pricing card
-                          if (_hasValue(vegPrice) || _hasValue(nonVegPrice))
-                            Card(
-                              elevation: 0,
-                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                              child: Padding(
-                                padding: const EdgeInsets.all(12),
-                                child: Row(
-                                  children: [
-                                    Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                                      const Text('Pricing', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700)),
-                                      const SizedBox(height: 6),
-                                      if (_hasValue(vegPrice)) Text('Veg: ₹$vegPrice / plate', style: const TextStyle(color: Colors.grey)),
-                                      if (_hasValue(nonVegPrice)) Text('Non-veg: ₹$nonVegPrice / plate', style: const TextStyle(color: Colors.grey)),
-                                    ]),
-                                    // const Spacer(),
-                                    // ElevatedButton(
-                                    //   onPressed: () async {
-                                    //     final picked = await showDatePicker(
-                                    //       context: context,
-                                    //       initialDate: _selectedDate ?? DateTime.now(),
-                                    //       firstDate: DateTime.now(),
-                                    //       lastDate: DateTime(DateTime.now().year + 2),
-                                    //     );
-                                    //     if (picked != null) {
-                                    //       setState(() => _selectedDate = picked);
-                                    //       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Checked availability: ${picked.day}/${picked.month}/${picked.year}')));
-                                    //     }
-                                    //   },
-                                    //   child: const Text('Check availability',style: TextStyle(color: Colors.white),),
-                                    //   style: ElevatedButton.styleFrom(
-                                    //     backgroundColor: primaryAccent,
-                                    //     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                                    //   ),
-                                    // )
+                                    ],
                                   ],
                                 ),
                               ),
-                            ),
-
-                          const SizedBox(height: 12),
-
-                          // Portfolio (thumbnails)
-                          if (images.isNotEmpty)
-                            Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                const Text('Portfolio', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
-                                const SizedBox(height: 8),
-                                SizedBox(
-                                  height: 110,
-                                  child: ListView.builder(
-                                    scrollDirection: Axis.horizontal,
-                                    itemCount: images.length,
-                                    itemBuilder: (ctx, idx) {
-                                      return Container(
-                                        width: 150,
-                                        margin: EdgeInsets.only(right: idx == images.length - 1 ? 0 : 10),
-                                        decoration: BoxDecoration(
-                                          borderRadius: BorderRadius.circular(10),
-                                          image: DecorationImage(image: NetworkImage(images[idx]), fit: BoxFit.cover),
-                                        ),
-                                      );
-                                    },
-                                  ),
+                              const SizedBox(width: AppSpacing.sm),
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: AppSpacing.sm,
+                                  vertical: AppSpacing.xs,
                                 ),
-                              ],
-                            ),
-
-                          const SizedBox(height: 16),
-
-                          // About
-                          if (_hasValue(about))
-                            Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                const Text('About', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
-                                const SizedBox(height: 8),
-                                AnimatedCrossFade(
-                                  firstChild: SizedBox(
-                                    height: 140,
-                                    child: SingleChildScrollView(
-                                      physics: const NeverScrollableScrollPhysics(),
-                                      child: Html(
-                                        data: about,
-                                        style: {
-                                          "body": Style(margin: Margins.zero, padding: HtmlPaddings.zero, fontSize: FontSize(15), color: Colors.black87),
-                                        },
-                                      ),
-                                    ),
-                                  ),
-                                  secondChild: Html(data: about),
-                                  crossFadeState: _aboutExpanded ? CrossFadeState.showSecond : CrossFadeState.showFirst,
-                                  duration: const Duration(milliseconds: 250),
+                                decoration: BoxDecoration(
+                                  color: Colors.white,
+                                  borderRadius: AppRadii.rSm,
                                 ),
-                                if ((about.length) > 250)
-                                  TextButton(onPressed: () => setState(() => _aboutExpanded = !_aboutExpanded), child: Text(_aboutExpanded ? 'Read less' : 'Read more')),
-                              ],
-                            ),
-
-                          const SizedBox(height: 16),
-
-                          // Policies (if any)
-                          if (_hasValue(attributes['decor_policy']) || _hasValue(attributes['catering_policy']))
-                            Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                const Text('Policies', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
-                                const SizedBox(height: 8),
-                                if (_hasValue(attributes['decor_policy'])) Text('• Decor: ${attributes['decor_policy']}', style: const TextStyle(height: 1.4)),
-                                if (_hasValue(attributes['catering_policy'])) Text('• Catering: ${attributes['catering_policy']}', style: const TextStyle(height: 1.4)),
-                              ],
-                            ),
-
-                          const SizedBox(height: 18),
-                          Container(
-                            decoration: BoxDecoration(
-                                color: Colors.white, borderRadius: BorderRadius.circular(10)),
-                            child: IconButton(
-                              tooltip: 'Write a review',
-                              icon: const Icon(Icons.rate_review_outlined),
-                              onPressed: ()  {
-                                Navigator.push(
-                                  context,
-                                  MaterialPageRoute(
-                                    builder: (_) => RecommendVendorScreen(
-                                      vendorId: vendorId,
-                                      vendorName: vendorName,
-                                      vendorImage: images.isNotEmpty ? images[0] : null,
-                                      currentUserId: currentUserId,
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    const Icon(
+                                      Icons.star_rounded,
+                                      color: AppColors.warning,
+                                      size: 16,
                                     ),
-                                  ),
-                                );
-                                print('Reviews');
-                                print("Vendor ID: $vendorId");
-                                  print(currentUserId);
-                                  print(vendorName);
+                                    const SizedBox(width: AppSpacing.xxs),
+                                    Text(
+                                      rating > 0
+                                          ? rating.toStringAsFixed(1)
+                                          : (apiAverageRating > 0
+                                                ? apiAverageRating
+                                                      .toStringAsFixed(1)
+                                                : '—'),
+                                      style: AppText.label,
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
 
-                              },
-                            ),
-                          )
-
-
-
-                          // Ratings summary + call to fetch reviews
-                          // Card(
-                          //   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                          //   child: Padding(
-                          //     padding: const EdgeInsets.all(12),
-                          //     child: Column(
-                          //       children: [
-                          //         Row(
-                          //           children: [
-                          //             Column(
-                          //               crossAxisAlignment: CrossAxisAlignment.start,
-                          //               children: [
-                          //                 Text(
-                          //                   apiAverageRating > 0 ? apiAverageRating.toStringAsFixed(1) : rating > 0 ? rating.toStringAsFixed(1) : '—',
-                          //                   style: const TextStyle(fontSize: 28, fontWeight: FontWeight.bold, color: Colors.pink),
-                          //                 ),
-                          //                 Row(
-                          //                   children: [
-                          //                     Icon(Icons.star, color: Colors.pink.shade400),
-                          //                     const SizedBox(width: 6),
-                          //                     Text('${apiTotalReviews > 0 ? apiTotalReviews : reviewCount} Reviews', style: const TextStyle(color: Colors.black54)),
-                          //                   ],
-                          //                 ),
-                          //               ],
-                          //             ),
-                          //             const Spacer(),
-                          //             ElevatedButton(
-                          //               onPressed: () {
-                          //                 fetchReviewsFromApi();
-                          //                 ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Refreshing reviews...')));
-                          //               },
-                          //               child: const Text('Refresh reviews'),
-                          //               style: ElevatedButton.styleFrom(backgroundColor: primaryAccent),
-                          //             )
-                          //           ],
-                          //         ),
-                          //         const SizedBox(height: 12),
-                          //         if (isReviewsLoading)
-                          //           const Center(child: CircularProgressIndicator())
-                          //         else if (reviewsError)
-                          //           Center(child: Text('Failed to load reviews', style: TextStyle(color: Colors.red.shade400)))
-                          //         else if (reviews.isEmpty)
-                          //             const Center(child: Text('No reviews yet'))
-                          //           else
-                          //             Column(
-                          //               children: reviews.take(3).map((r) {
-                          //                 final rRating = double.tryParse(r['rating']?.toString() ?? '0') ?? 0.0;
-                          //                 final rName = r['userName'] ?? 'Guest';
-                          //                 final rComment = r['comment'] ?? '';
-                          //                 final rDate = r['createdAt'] ?? '';
-                          //                 return ListTile(
-                          //                   contentPadding: EdgeInsets.zero,
-                          //                   leading: CircleAvatar(child: Text(rName.isNotEmpty ? rName[0].toUpperCase() : 'G')),
-                          //                   title: Row(
-                          //                     children: [
-                          //                       Text(rName, style: const TextStyle(fontWeight: FontWeight.w700)),
-                          //                       const SizedBox(width: 8),
-                          //                       Container(
-                          //                         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                          //                         decoration: BoxDecoration(color: Colors.grey.shade100, borderRadius: BorderRadius.circular(8)),
-                          //                         child: Row(
-                          //                           children: [
-                          //                             Icon(Icons.star, size: 14, color: Colors.orange.shade700),
-                          //                             const SizedBox(width: 4),
-                          //                             Text(rRating.toStringAsFixed(1), style: const TextStyle(fontWeight: FontWeight.w600)),
-                          //                           ],
-                          //                         ),
-                          //                       )
-                          //                     ],
-                          //                   ),
-                          //                   subtitle: Column(
-                          //                     crossAxisAlignment: CrossAxisAlignment.start,
-                          //                     children: [
-                          //                       const SizedBox(height: 6),
-                          //                       Text(rComment, maxLines: 2, overflow: TextOverflow.ellipsis),
-                          //                       const SizedBox(height: 6),
-                          //                       Text(rDate, style: const TextStyle(fontSize: 11, color: Colors.grey)),
-                          //                     ],
-                          //                   ),
-                          //                 );
-                          //               }).toList(),
-                          //             ),
-                          //
-                          //         // 'View all reviews' button
-                          //         if (!isReviewsLoading && reviews.isNotEmpty)
-                          //           TextButton(
-                          //             onPressed: () {
-                          //               // navigate to full reviews screen if you have one
-                          //             },
-                          //             child: const Text('View all reviews'),
-                          //           )
-                          //       ],
-                          //     ),
-                          //   ),
-                          // ),
-                          //
-                          // const SizedBox(height: 80), // space for bottom bar
-                        ],
+                  // ---------------- CAROUSEL DOTS ----------------
+                  if (images.length > 1)
+                    SliverToBoxAdapter(
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          vertical: AppSpacing.md,
+                        ),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            for (var i = 0;
+                                i < (images.length > 8 ? 8 : images.length);
+                                i++)
+                              AnimatedContainer(
+                                duration: AppMotion.fast,
+                                curve: AppMotion.standard,
+                                margin: const EdgeInsets.symmetric(
+                                  horizontal: 3,
+                                ),
+                                height: 7,
+                                width: _currentCarouselIndex == i ? 22 : 7,
+                                decoration: BoxDecoration(
+                                  color: _currentCarouselIndex == i
+                                      ? AppColors.primary
+                                      : AppColors.divider,
+                                  borderRadius: BorderRadius.circular(4),
+                                ),
+                              ),
+                          ],
+                        ),
                       ),
                     ),
-                  ],
-                ),
+
+                  // ---------------- BODY ----------------
+                  SliverPadding(
+                    padding: const EdgeInsets.fromLTRB(
+                      AppSpacing.lg,
+                      AppSpacing.sm,
+                      AppSpacing.lg,
+                      AppSpacing.xl,
+                    ),
+                    sliver: SliverList(
+                      delegate: SliverChildListDelegate([
+                        // --- Title + price ---
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text(
+                                    vendorName,
+                                    style: AppText.display.copyWith(
+                                      fontSize: 22,
+                                    ),
+                                  ),
+                                  const SizedBox(height: AppSpacing.xs),
+                                  Row(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      const Icon(
+                                        Icons.location_on_rounded,
+                                        size: 15,
+                                        color: AppColors.textTertiary,
+                                      ),
+                                      const SizedBox(width: AppSpacing.xs),
+                                      Expanded(
+                                        child: Text(
+                                          '$city${address.isNotEmpty ? " · $address" : ""}',
+                                          style: AppText.bodySm,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ],
+                              ),
+                            ),
+                            if (_hasValue(vegPrice) ||
+                                _hasValue(nonVegPrice)) ...[
+                              const SizedBox(width: AppSpacing.md),
+                              AppCard(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: AppSpacing.md,
+                                  vertical: AppSpacing.sm,
+                                ),
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Text(
+                                      _hasValue(vegPrice)
+                                          ? '₹$vegPrice'
+                                          : '₹$nonVegPrice',
+                                      style: AppText.price,
+                                    ),
+                                    Text('Per plate', style: AppText.caption),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+
+                        const SizedBox(height: AppSpacing.lg),
+
+                        // --- Quick info chips ---
+                        Wrap(
+                          spacing: AppSpacing.sm,
+                          runSpacing: AppSpacing.sm,
+                          children: [
+                            if (_hasValue(vendorType))
+                              _infoChip(vendorType, Icons.business_rounded),
+                            if (_hasValue(vegPrice))
+                              _infoChip(
+                                '₹$vegPrice / plate',
+                                Icons.restaurant_rounded,
+                              ),
+                            if (_hasValue(nonVegPrice))
+                              _infoChip(
+                                'Non-veg ₹$nonVegPrice',
+                                Icons.lunch_dining_rounded,
+                              ),
+                            if (seatingList.isNotEmpty)
+                              _infoChip(
+                                '${seatingList.length} spaces',
+                                Icons.people_alt_rounded,
+                              ),
+                          ],
+                        ),
+
+                        const SizedBox(height: AppSpacing.lg),
+
+                        // --- Claim + map ---
+                        Row(
+                          children: [
+                            Expanded(
+                              child: claimButton(vendorId, vendorSubcategoryId),
+                            ),
+                            const SizedBox(width: AppSpacing.md),
+                            _SquareIconButton(
+                              icon: Icons.map_outlined,
+                              tooltip: 'View on map',
+                              onTap: () async {
+                                if (latitude != null && longitude != null) {
+                                  await openMap(latitude, longitude);
+                                } else if (address.isNotEmpty ||
+                                    city.isNotEmpty) {
+                                  final query = Uri.encodeComponent(
+                                    "$vendorName $address $city",
+                                  );
+                                  final fallback = Uri.parse("geo:0,0?q=$query");
+                                  await launchUrl(
+                                    fallback,
+                                    mode: LaunchMode.externalApplication,
+                                  );
+                                } else {
+                                  if (!mounted) return;
+                                  AppSnackbar.info(
+                                    context,
+                                    'Location not available for this vendor.',
+                                  );
+                                }
+                              },
+                            ),
+                            const SizedBox(width: AppSpacing.sm),
+                            _SquareIconButton(
+                              icon: Icons.rate_review_outlined,
+                              tooltip: 'Write a review',
+                              onTap: () => Navigator.push(
+                                context,
+                                AnimatedPageRoute(
+                                  page: RecommendVendorScreen(
+                                    vendorId: vendorId,
+                                    vendorName: vendorName,
+                                    vendorImage: images.isNotEmpty
+                                        ? images[0]
+                                        : null,
+                                    currentUserId: currentUserId,
+                                  ),
+                                  style: PageTransitionStyle.slideUp,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+
+                        // --- Pricing ---
+                        if (_hasValue(vegPrice) || _hasValue(nonVegPrice)) ...[
+                          const SizedBox(height: AppSpacing.xxl),
+                          SectionHeader(
+                            title: 'Pricing',
+                            accent: true,
+                            padding: EdgeInsets.zero,
+                          ),
+                          const SizedBox(height: AppSpacing.md),
+                          AppCard.outlined(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                if (_hasValue(vegPrice))
+                                  _PriceRow(
+                                    icon: Icons.eco_rounded,
+                                    color: AppColors.successDark,
+                                    label: 'Veg',
+                                    value: '₹$vegPrice / plate',
+                                  ),
+                                if (_hasValue(vegPrice) &&
+                                    _hasValue(nonVegPrice))
+                                  const Padding(
+                                    padding: EdgeInsets.symmetric(
+                                      vertical: AppSpacing.sm,
+                                    ),
+                                    child: Divider(
+                                      height: 1,
+                                      color: AppColors.divider,
+                                    ),
+                                  ),
+                                if (_hasValue(nonVegPrice))
+                                  _PriceRow(
+                                    icon: Icons.lunch_dining_rounded,
+                                    color: AppColors.error,
+                                    label: 'Non-veg',
+                                    value: '₹$nonVegPrice / plate',
+                                  ),
+                              ],
+                            ),
+                          ),
+                        ],
+
+                        // --- Spaces / seating ---
+                        if (seatingList.isNotEmpty) ...[
+                          const SizedBox(height: AppSpacing.xxl),
+                          SectionHeader(
+                            title: 'Spaces',
+                            subtitle:
+                                '${seatingList.length} available at this venue',
+                            accent: true,
+                            padding: EdgeInsets.zero,
+                          ),
+                          const SizedBox(height: AppSpacing.md),
+                          Wrap(
+                            spacing: AppSpacing.sm,
+                            runSpacing: AppSpacing.sm,
+                            children: [
+                              for (final space in seatingList)
+                                AppCard.outlined(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: AppSpacing.md,
+                                    vertical: AppSpacing.sm,
+                                  ),
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Text(
+                                        space['name'] ?? 'Space',
+                                        style: AppText.label,
+                                      ),
+                                      if ((space['capacity'] ?? '')
+                                          .toString()
+                                          .isNotEmpty)
+                                        Text(
+                                          space['capacity']!,
+                                          style: AppText.caption,
+                                        ),
+                                    ],
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ],
+
+                        // --- Portfolio ---
+                        if (images.isNotEmpty) ...[
+                          const SizedBox(height: AppSpacing.xxl),
+                          SectionHeader(
+                            title: 'Portfolio',
+                            subtitle: '${images.length} photos',
+                            accent: true,
+                            padding: EdgeInsets.zero,
+                          ),
+                          const SizedBox(height: AppSpacing.md),
+                          SizedBox(
+                            height: 112,
+                            child: ListView.separated(
+                              scrollDirection: Axis.horizontal,
+                              itemCount: images.length,
+                              separatorBuilder: (_, _) =>
+                                  const SizedBox(width: AppSpacing.md),
+                              itemBuilder: (ctx, idx) {
+                                return Pressable(
+                                  onTap: () => _openGallery(images, idx),
+                                  borderRadius: AppRadii.rMd,
+                                  child: NetworkImageWidget(
+                                    url: images[idx],
+                                    width: 150,
+                                    height: 112,
+                                    radius: AppRadii.md,
+                                    memCacheWidth: 420,
+                                  ),
+                                );
+                              },
+                            ),
+                          ),
+                        ],
+
+                        // --- About ---
+                        if (_hasValue(about)) ...[
+                          const SizedBox(height: AppSpacing.xxl),
+                          SectionHeader(
+                            title: 'About',
+                            accent: true,
+                            padding: EdgeInsets.zero,
+                          ),
+                          const SizedBox(height: AppSpacing.sm),
+                          AnimatedCrossFade(
+                            firstChild: SizedBox(
+                              height: 140,
+                              child: SingleChildScrollView(
+                                physics: const NeverScrollableScrollPhysics(),
+                                child: Html(
+                                  data: about,
+                                  style: _htmlStyle,
+                                ),
+                              ),
+                            ),
+                            secondChild: Html(data: about, style: _htmlStyle),
+                            crossFadeState: _aboutExpanded
+                                ? CrossFadeState.showSecond
+                                : CrossFadeState.showFirst,
+                            duration: AppMotion.normal,
+                          ),
+                          if (about.length > 250)
+                            Align(
+                              alignment: Alignment.centerLeft,
+                              child: PremiumButton.text(
+                                label: _aboutExpanded
+                                    ? 'Read less'
+                                    : 'Read more',
+                                trailingIcon: _aboutExpanded
+                                    ? Icons.keyboard_arrow_up_rounded
+                                    : Icons.keyboard_arrow_down_rounded,
+                                size: PremiumButtonSize.small,
+                                onPressed: () => setState(
+                                  () => _aboutExpanded = !_aboutExpanded,
+                                ),
+                              ),
+                            ),
+                        ],
+
+                        // --- Policies ---
+                        if (_hasValue(attributes['decor_policy']) ||
+                            _hasValue(attributes['catering_policy'])) ...[
+                          const SizedBox(height: AppSpacing.xxl),
+                          SectionHeader(
+                            title: 'Policies',
+                            accent: true,
+                            padding: EdgeInsets.zero,
+                          ),
+                          const SizedBox(height: AppSpacing.md),
+                          AppCard.outlined(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                if (_hasValue(attributes['decor_policy']))
+                                  _PolicyRow(
+                                    icon: Icons.celebration_outlined,
+                                    label: 'Decor',
+                                    value: '${attributes['decor_policy']}',
+                                  ),
+                                if (_hasValue(attributes['decor_policy']) &&
+                                    _hasValue(attributes['catering_policy']))
+                                  const SizedBox(height: AppSpacing.md),
+                                if (_hasValue(attributes['catering_policy']))
+                                  _PolicyRow(
+                                    icon: Icons.restaurant_menu_rounded,
+                                    label: 'Catering',
+                                    value: '${attributes['catering_policy']}',
+                                  ),
+                              ],
+                            ),
+                          ),
+                        ],
+
+                        // --- Reviews ---
+                        const SizedBox(height: AppSpacing.xxl),
+                        SectionHeader(
+                          title: 'Reviews',
+                          subtitle: apiTotalReviews > 0
+                              ? '$apiTotalReviews from real couples'
+                              : null,
+                          accent: true,
+                          padding: EdgeInsets.zero,
+                          actionLabel: 'Write one',
+                          onAction: () => Navigator.push(
+                            context,
+                            AnimatedPageRoute(
+                              page: RecommendVendorScreen(
+                                vendorId: vendorId,
+                                vendorName: vendorName,
+                                vendorImage: images.isNotEmpty
+                                    ? images[0]
+                                    : null,
+                                currentUserId: currentUserId,
+                              ),
+                              style: PageTransitionStyle.slideUp,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: AppSpacing.md),
+                        _buildReviewsSection(),
+
+                        // Breathing room above the sticky bar.
+                        const SizedBox(height: AppSpacing.xl),
+                      ]),
+                    ),
+                  ),
+                ],
               ),
             ),
           ],
@@ -2751,66 +3203,65 @@ class _VendorDetailsScreenState extends State<VendorDetailsScreen>
 
       // Sticky bottom bar
       bottomNavigationBar: Container(
-        decoration: BoxDecoration(
-          color: Colors.white,
-          border: Border(top: BorderSide(color: Colors.grey.shade200)),
+        decoration: const BoxDecoration(
+          color: AppColors.surface,
+          border: Border(top: BorderSide(color: AppColors.divider)),
         ),
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+        padding: const EdgeInsets.fromLTRB(
+          AppSpacing.lg,
+          AppSpacing.md,
+          AppSpacing.lg,
+          AppSpacing.md,
+        ),
         child: SafeArea(
+          top: false,
           child: Row(
             children: [
               // Message (chat)
               Expanded(
-                child: OutlinedButton.icon(
+                child: PremiumButton.outlined(
+                  label: 'Message',
+                  icon: Icons.chat_bubble_outline_rounded,
                   onPressed: () {
                     if (currentUserId == null || currentUserId!.isEmpty) {
-                      // redirect to sign in
-                      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Please sign in to message')));
+                      AppSnackbar.info(
+                        context,
+                        'Please sign in to send a message.',
+                      );
                       return;
                     }
-                    final int uid = int.parse(currentUserId!);
-                    final int vendor = int.parse(vendorId);
+                    final int? uid = int.tryParse(currentUserId!);
+                    final int? vendor = int.tryParse(vendorId);
+                    if (uid == null || vendor == null) {
+                      AppSnackbar.error(
+                        context,
+                        "We couldn't open this chat. Please try again.",
+                      );
+                      return;
+                    }
 
                     Navigator.push(
                       context,
-                      MaterialPageRoute(
-                        builder: (_) => ChatPage(
+                      AnimatedPageRoute(
+                        page: ChatPage(
                           currentUid: uid,
                           otherUid: vendor,
                           otherName: vendorName,
                           vendorId: vendor,
                         ),
+                        style: PageTransitionStyle.slideRight,
                       ),
                     );
-                    print("Vendor ID: $vendorId");
-                    print(currentUserId);
-                    print(vendor);
-                    print(vendorName);
-
-                    },
-
-                  icon: const Icon(Icons.message, color: Colors.pink),
-                  label: const Text('Message', style: TextStyle(color: Colors.pink)),
-                  style: OutlinedButton.styleFrom(
-                    side: BorderSide(color: Colors.pink.shade200),
-                    padding: const EdgeInsets.symmetric(vertical: 14),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                  ),
+                  },
                 ),
               ),
-              const SizedBox(width: 12),
+              const SizedBox(width: AppSpacing.md),
               // Call now (primary)
-              SizedBox(
-                width: 120,
-                child: ElevatedButton.icon(
+              Expanded(
+                child: PremiumButton(
+                  label: 'Call',
+                  icon: Icons.phone_rounded,
                   onPressed: () => _call(phone),
-                  icon: const Icon(Icons.phone),
-                  label: const Text('Call'),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: Colors.green,
-                    padding: const EdgeInsets.symmetric(vertical: 14),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                  ),
                 ),
               ),
             ],
@@ -2820,21 +3271,490 @@ class _VendorDetailsScreenState extends State<VendorDetailsScreen>
     );
   }
 
+  /// Shared HTML styling for the About block so both crossfade children match.
+  Map<String, Style> get _htmlStyle => {
+    "body": Style(
+      margin: Margins.zero,
+      padding: HtmlPaddings.zero,
+      fontSize: FontSize(14.5),
+      lineHeight: const LineHeight(1.55),
+      color: AppColors.textSecondary,
+      fontFamily: 'Poppins',
+    ),
+  };
+
+  /// Full-screen swipeable gallery opened from a portfolio thumbnail.
+  void _openGallery(List<String> images, int initialIndex) {
+    Navigator.push(
+      context,
+      AnimatedPageRoute(
+        style: PageTransitionStyle.fade,
+        page: _GalleryViewer(images: images, initialIndex: initialIndex),
+      ),
+    );
+  }
+
+  /// Reviews list: shimmer while loading, friendly error with retry, empty
+  /// state, otherwise the first three reviews. Uses the existing
+  /// [fetchReviewsFromApi] data — no new endpoint.
+  Widget _buildReviewsSection() {
+    if (isReviewsLoading) {
+      return Skeletons.listTiles(count: 2);
+    }
+
+    if (reviewsError) {
+      return AppCard.outlined(
+        child: ErrorState(
+          compact: true,
+          title: "Couldn't load reviews",
+          message: 'Please try again in a moment.',
+          onRetry: fetchReviewsFromApi,
+          padding: const EdgeInsets.symmetric(vertical: AppSpacing.md),
+        ),
+      );
+    }
+
+    if (reviews.isEmpty) {
+      return AppCard.outlined(
+        child: EmptyState(
+          compact: true,
+          title: 'No reviews yet',
+          message: 'Be the first to share your experience.',
+          icon: Icons.rate_review_outlined,
+          padding: const EdgeInsets.symmetric(vertical: AppSpacing.md),
+        ),
+      );
+    }
+
+    final shown = reviews.take(3).toList();
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        // Rating summary
+        AppCard.outlined(
+          child: Row(
+            children: [
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    apiAverageRating > 0
+                        ? apiAverageRating.toStringAsFixed(1)
+                        : '—',
+                    style: AppText.display.copyWith(color: AppColors.primary),
+                  ),
+                  Text(
+                    '$apiTotalReviews review${apiTotalReviews == 1 ? '' : 's'}',
+                    style: AppText.caption,
+                  ),
+                ],
+              ),
+              const SizedBox(width: AppSpacing.lg),
+              Expanded(
+                child: Row(
+                  children: [
+                    for (var i = 1; i <= 5; i++)
+                      Icon(
+                        i <= apiAverageRating.round()
+                            ? Icons.star_rounded
+                            : Icons.star_outline_rounded,
+                        size: 20,
+                        color: AppColors.warning,
+                      ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: AppSpacing.md),
+
+        for (var i = 0; i < shown.length; i++)
+          Padding(
+            padding: EdgeInsets.only(
+              bottom: i == shown.length - 1 ? 0 : AppSpacing.md,
+            ),
+            child: FadeSlideIn(
+              delay: AppMotion.staggerFor(i),
+              child: _ReviewTile(review: shown[i]),
+            ),
+          ),
+      ],
+    );
+  }
 
   // small helper chip used in UI
   Widget _infoChip(String text, IconData icon) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-      decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(20), boxShadow: [
-        BoxShadow(color: Colors.grey.withOpacity(0.06), blurRadius: 6),
-      ]),
-      child: Row(mainAxisSize: MainAxisSize.min, children: [
-        Icon(icon, size: 14, color: Colors.grey.shade800),
-        const SizedBox(width: 6),
-        Text(text, style: const TextStyle(fontSize: 12)),
-      ]),
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppSpacing.md,
+        vertical: AppSpacing.sm,
+      ),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: AppRadii.rPill,
+        border: Border.all(color: AppColors.divider),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 14, color: AppColors.primary),
+          const SizedBox(width: AppSpacing.xs),
+          Text(text, style: AppText.labelSm),
+        ],
+      ),
     );
   }
 }
 
+// ---------------------------------------------------------------------------
+// Presentational helpers for the detail page
+// ---------------------------------------------------------------------------
 
+/// Translucent circular control overlaid on the hero carousel.
+class _GlassIconButton extends StatelessWidget {
+  const _GlassIconButton({
+    this.icon,
+    this.iconWidget,
+    required this.onTap,
+    this.background,
+    this.iconColor,
+  });
+
+  final IconData? icon;
+  final Widget? iconWidget;
+  final VoidCallback onTap;
+  final Color? background;
+  final Color? iconColor;
+
+  @override
+  Widget build(BuildContext context) {
+    return Pressable(
+      onTap: onTap,
+      scale: 0.9,
+      child: Container(
+        width: 38,
+        height: 38,
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          color: background ?? Colors.black.withValues(alpha: 0.42),
+        ),
+        child: Center(
+          child:
+              iconWidget ??
+              Icon(icon, size: 18, color: iconColor ?? Colors.white),
+        ),
+      ),
+    );
+  }
+}
+
+/// Bordered square icon action used beside the claim button.
+class _SquareIconButton extends StatelessWidget {
+  const _SquareIconButton({
+    required this.icon,
+    required this.onTap,
+    this.tooltip,
+  });
+
+  final IconData icon;
+  final VoidCallback onTap;
+  final String? tooltip;
+
+  @override
+  Widget build(BuildContext context) {
+    final button = Pressable(
+      onTap: onTap,
+      borderRadius: AppRadii.rMd,
+      child: Container(
+        width: 46,
+        height: 46,
+        decoration: BoxDecoration(
+          color: AppColors.surface,
+          borderRadius: AppRadii.rMd,
+          border: Border.all(color: AppColors.divider),
+        ),
+        child: Icon(icon, size: 20, color: AppColors.primary),
+      ),
+    );
+    return tooltip == null
+        ? button
+        : Tooltip(message: tooltip!, child: button);
+  }
+}
+
+/// Coloured status pill used for approved / pending / rejected claims.
+class _ClaimStatusButton extends StatelessWidget {
+  const _ClaimStatusButton({
+    required this.icon,
+    required this.label,
+    required this.color,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String label;
+  final Color color;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Pressable(
+      onTap: onTap,
+      borderRadius: AppRadii.rMd,
+      child: Container(
+        height: 46,
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: color.withValues(alpha: 0.12),
+          borderRadius: AppRadii.rMd,
+          border: Border.all(color: color.withValues(alpha: 0.4)),
+        ),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 18, color: color),
+            const SizedBox(width: AppSpacing.sm),
+            Flexible(
+              child: Text(
+                label,
+                style: AppText.button.copyWith(color: color),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _PriceRow extends StatelessWidget {
+  const _PriceRow({
+    required this.icon,
+    required this.color,
+    required this.label,
+    required this.value,
+  });
+
+  final IconData icon;
+  final Color color;
+  final String label;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: [
+        Icon(icon, size: 18, color: color),
+        const SizedBox(width: AppSpacing.md),
+        Expanded(child: Text(label, style: AppText.body)),
+        Text(value, style: AppText.priceSm),
+      ],
+    );
+  }
+}
+
+class _PolicyRow extends StatelessWidget {
+  const _PolicyRow({
+    required this.icon,
+    required this.label,
+    required this.value,
+  });
+
+  final IconData icon;
+  final String label;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Icon(icon, size: 18, color: AppColors.primary),
+        const SizedBox(width: AppSpacing.md),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(label, style: AppText.label),
+              const SizedBox(height: AppSpacing.xxs),
+              Text(value, style: AppText.bodySm),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// One review card. Field names match the normalised shape produced by
+/// [_VendorDetailsScreenState.fetchReviewsFromApi].
+class _ReviewTile extends StatelessWidget {
+  const _ReviewTile({required this.review});
+
+  final Map<String, dynamic> review;
+
+  @override
+  Widget build(BuildContext context) {
+    final name = (review['userName'] ?? 'Guest').toString();
+    final comment = (review['comment'] ?? '').toString();
+    final title = (review['title'] ?? '').toString();
+    final ratingValue =
+        double.tryParse(review['rating']?.toString() ?? '0') ?? 0.0;
+
+    return AppCard.outlined(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            children: [
+              AppAvatar(name: name, size: 36),
+              const SizedBox(width: AppSpacing.md),
+              Expanded(
+                child: Text(
+                  name,
+                  style: AppText.cardTitle,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: AppSpacing.sm,
+                  vertical: 2,
+                ),
+                decoration: BoxDecoration(
+                  color: AppColors.pinkSurface,
+                  borderRadius: AppRadii.rSm,
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(
+                      Icons.star_rounded,
+                      size: 13,
+                      color: AppColors.warning,
+                    ),
+                    const SizedBox(width: 3),
+                    Text(
+                      ratingValue.toStringAsFixed(1),
+                      style: AppText.caption.copyWith(
+                        color: AppColors.textPrimary,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          if (title.trim().isNotEmpty) ...[
+            const SizedBox(height: AppSpacing.md),
+            Text(title, style: AppText.bodyStrong),
+          ],
+          if (comment.trim().isNotEmpty) ...[
+            const SizedBox(height: AppSpacing.xs),
+            Text(
+              comment,
+              style: AppText.bodySm,
+              maxLines: 4,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+/// Full-screen pinch-to-zoom gallery for the portfolio thumbnails.
+class _GalleryViewer extends StatefulWidget {
+  const _GalleryViewer({required this.images, required this.initialIndex});
+
+  final List<String> images;
+  final int initialIndex;
+
+  @override
+  State<_GalleryViewer> createState() => _GalleryViewerState();
+}
+
+class _GalleryViewerState extends State<_GalleryViewer> {
+  late final PageController _pageController;
+  late int _index;
+
+  @override
+  void initState() {
+    super.initState();
+    _index = widget.initialIndex;
+    _pageController = PageController(initialPage: widget.initialIndex);
+  }
+
+  @override
+  void dispose() {
+    _pageController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: Colors.black,
+      body: Stack(
+        children: [
+          PageView.builder(
+            controller: _pageController,
+            itemCount: widget.images.length,
+            onPageChanged: (i) => setState(() => _index = i),
+            itemBuilder: (context, i) => InteractiveViewer(
+              minScale: 1,
+              maxScale: 4,
+              child: Center(
+                child: NetworkImageWidget(
+                  url: widget.images[i],
+                  fit: BoxFit.contain,
+                  width: double.infinity,
+                  backgroundColor: Colors.black,
+                ),
+              ),
+            ),
+          ),
+          SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.all(AppSpacing.md),
+              child: Row(
+                children: [
+                  _GlassIconButton(
+                    icon: Icons.close_rounded,
+                    onTap: () => Navigator.pop(context),
+                  ),
+                  const Spacer(),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: AppSpacing.md,
+                      vertical: AppSpacing.xs,
+                    ),
+                    decoration: BoxDecoration(
+                      color: Colors.black.withValues(alpha: 0.42),
+                      borderRadius: AppRadii.rPill,
+                    ),
+                    child: Text(
+                      '${_index + 1} / ${widget.images.length}',
+                      style: AppText.labelSm.copyWith(color: Colors.white),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}

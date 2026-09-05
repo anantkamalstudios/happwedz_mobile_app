@@ -1,10 +1,10 @@
 
 
 import 'dart:convert';
-import 'dart:typed_data';
 import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart' as ui;
+
+import '../core/core.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_colorpicker/flutter_colorpicker.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -16,16 +16,7 @@ import 'editablefield.dart';
 import 'preview_screen.dart';
 
 
-import 'dart:typed_data';
-import 'dart:ui' as ui;
-import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:flutter_colorpicker/flutter_colorpicker.dart';
-import 'package:uuid/uuid.dart';
 
-import 'editablefield.dart';
-import 'preview_screen.dart';
 
 class EditorScreen extends ConsumerStatefulWidget {
   final EInviteTemplate template;
@@ -94,7 +85,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
               child: Stack(
                 children: [
                   Positioned.fill(
-                    child: Image.network(bg, fit: BoxFit.cover),
+                    child: NetworkImageWidget(url: bg, fit: BoxFit.cover),
                   ),
 
                   ...fields.map((f) => _buildTextWidget(f)),
@@ -367,9 +358,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
 
     ref.read(draftsProvider.notifier).addDraft(draft);
 
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text("Draft Saved")),
-    );
+    AppSnackbar.info(context, "Draft Saved");
   }
 
 }

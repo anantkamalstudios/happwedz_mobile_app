@@ -3,7 +3,9 @@ import 'dart:convert';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 
-import 'package:flutter/material.dart';
+import 'core/core.dart';
+import 'core/config/api_config.dart';
+
 import 'package:flutter_staggered_grid_view/flutter_staggered_grid_view.dart';
 import 'package:http/http.dart' as http;
 import 'package:intl/intl.dart';
@@ -59,9 +61,9 @@ class _IdeasState extends State<Ideas> with TickerProviderStateMixin {
   }
 // Fetch stories from API
   Future<List<Map<String, dynamic>>> fetchStories() async {
-    final response = await http.get(Uri.parse('https://happywedz.com/api/blogs/all'));
-    print(response);
-    print(response.statusCode);
+    final response = await http.get(Uri.parse('${ApiConfig.apiBase}/blogs/all'));
+    debugPrint('${response}');
+    debugPrint('${response.statusCode}');
     if (response.statusCode == 200) {
       final Map<String, dynamic> decodedJson = json.decode(response.body);
       final List<dynamic> dataList = decodedJson['data'];
@@ -75,12 +77,12 @@ class _IdeasState extends State<Ideas> with TickerProviderStateMixin {
     if (path == null || path.isEmpty) {
       return 'https://via.placeholder.com/300x200.png';
     }
-    return 'https://happywedz.com$path';
+    return '${ApiConfig.baseUrl}$path';
   }
 
   Future<List<RealWedding>> fetchRealWeddings() async {
     final response = await http.get(
-      Uri.parse('https://happywedz.com/api/realwedding/public'),
+      Uri.parse('${ApiConfig.apiBase}/realwedding/public'),
     );
 
     if (response.statusCode == 200) {
@@ -102,9 +104,9 @@ class _IdeasState extends State<Ideas> with TickerProviderStateMixin {
   Future<void> debugImageUrl(String url) async {
     try {
       final response = await http.head(Uri.parse(url));
-      print("HEAD $url -> ${response.statusCode}, Content-Type: ${response.headers['content-type']}");
+      debugPrint("HEAD $url -> ${response.statusCode}, Content-Type: ${response.headers['content-type']}");
     } catch (e) {
-      print("HEAD $url failed: $e");
+      debugPrint("HEAD $url failed: $e");
     }
   }
 
@@ -124,7 +126,7 @@ class _IdeasState extends State<Ideas> with TickerProviderStateMixin {
         width: double.infinity,
         height: 200,
         color: Colors.grey[300],
-        child: Center(child: CircularProgressIndicator()),
+        child: Skeletons.grid(count: 4, aspectRatio: 0.8),
       ),
       errorWidget: (context, url, error) => Container(
         width: double.infinity,
@@ -301,7 +303,7 @@ class _IdeasState extends State<Ideas> with TickerProviderStateMixin {
       decoration: BoxDecoration(
         color: Color(0xFFF5F5F5),
         borderRadius: BorderRadius.circular(16), // ↓ smaller radius
-        border: Border.all(color: Colors.grey.withOpacity(0.2)),
+        border: Border.all(color: Colors.grey.withValues(alpha: 0.2)),
       ),
       child: Row(
         children: [
@@ -377,7 +379,7 @@ class _IdeasState extends State<Ideas> with TickerProviderStateMixin {
         borderRadius: BorderRadius.circular(12),
         boxShadow: [
           BoxShadow(
-            color: Colors.grey.withOpacity(0.15),
+            color: Colors.grey.withValues(alpha: 0.15),
             spreadRadius: 1,
             blurRadius: 8,
             offset: Offset(0, 2),
@@ -408,7 +410,7 @@ class _IdeasState extends State<Ideas> with TickerProviderStateMixin {
                     end: Alignment.bottomCenter,
                     colors: [
                       Colors.transparent,
-                      Colors.black.withOpacity(0.7),
+                      Colors.black.withValues(alpha: 0.7),
                     ],
                   ),
                 ),
@@ -428,7 +430,7 @@ class _IdeasState extends State<Ideas> with TickerProviderStateMixin {
               child: Container(
                 padding: EdgeInsets.all(6),
                 decoration: BoxDecoration(
-                  color: Colors.white.withOpacity(0.9),
+                  color: Colors.white.withValues(alpha: 0.9),
                   shape: BoxShape.circle,
                 ),
                 child: Icon(
@@ -450,7 +452,7 @@ class _IdeasState extends State<Ideas> with TickerProviderStateMixin {
       future: _storiesFuture,
       builder: (context, snapshot) {
         if (snapshot.connectionState == ConnectionState.waiting)
-          return Center(child: CircularProgressIndicator());
+          return Skeletons.listCards(count: 3, height: 240);
         if (snapshot.hasError)
           return Center(child: Text('Error: ${snapshot.error}'));
         if (!snapshot.hasData || snapshot.data!.isEmpty)
@@ -511,7 +513,7 @@ class _IdeasState extends State<Ideas> with TickerProviderStateMixin {
 //       future: _storiesFuture,
 //       builder: (context, snapshot) {
 //         if (snapshot.connectionState == ConnectionState.waiting)
-//           return Center(child: CircularProgressIndicator());
+//           return Skeletons.listCards(count: 3, height: 240);
 //         if (snapshot.hasError)
 //           return Center(child: Text('Error: ${snapshot.error}'));
 //         if (!snapshot.hasData || snapshot.data!.isEmpty)
@@ -560,7 +562,7 @@ class _IdeasState extends State<Ideas> with TickerProviderStateMixin {
       future: fetchRealWeddings(),
       builder: (context, snapshot) {
         if (snapshot.connectionState == ConnectionState.waiting) {
-          return Center(child: CircularProgressIndicator());
+          return Skeletons.listCards(count: 3, height: 240);
         } else if (snapshot.hasError) {
           return Center(child: Text('Error: ${snapshot.error}'));
         } else if (!snapshot.hasData || snapshot.data!.isEmpty) {
@@ -599,23 +601,18 @@ class _IdeasState extends State<Ideas> with TickerProviderStateMixin {
         decoration: BoxDecoration(
           color: Colors.white,
           borderRadius: BorderRadius.circular(12),
-          boxShadow: [BoxShadow(color: Colors.grey.withOpacity(0.1), spreadRadius: 1, blurRadius: 8)],
+          boxShadow: [BoxShadow(color: Colors.grey.withValues(alpha: 0.1), spreadRadius: 1, blurRadius: 8)],
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            ClipRRect(
-              borderRadius: BorderRadius.vertical(top: Radius.circular(12)),
-              child: Image.network(
-                imageUrl,
-                height: 180,
-                width: double.infinity,
-                fit: BoxFit.cover,
-                errorBuilder: (_, __, ___) => Container(
-                  height: 180,
-                  color: Colors.grey[300],
-                  child: Icon(Icons.broken_image, size: 50),
-                ),
+            NetworkImageWidget(
+              url: imageUrl,
+              height: 180,
+              width: double.infinity,
+              memCacheWidth: 900,
+              borderRadius: const BorderRadius.vertical(
+                top: Radius.circular(12),
               ),
             ),
             Padding(
@@ -649,7 +646,7 @@ class _IdeasState extends State<Ideas> with TickerProviderStateMixin {
         borderRadius: BorderRadius.circular(12),
         boxShadow: [
           BoxShadow(
-            color: Colors.grey.withOpacity(0.1),
+            color: Colors.grey.withValues(alpha: 0.1),
             spreadRadius: 1,
             blurRadius: 8,
             offset: Offset(0, 2),
@@ -660,24 +657,13 @@ class _IdeasState extends State<Ideas> with TickerProviderStateMixin {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           // Cover Image
-          ClipRRect(
-            borderRadius: BorderRadius.vertical(top: Radius.circular(12)),
-            child: wedding.coverPhoto != null
-                ? Image.network(
-              wedding.coverPhoto!,
-              height: 180,
-              width: double.infinity,
-              fit: BoxFit.cover,
-              errorBuilder: (_, __, ___) => Container(
-                height: 180,
-                color: Colors.grey[300],
-                child: Icon(Icons.broken_image, size: 50),
-              ),
-            )
-                : Container(
-              height: 180,
-              color: Colors.grey[300],
-              child: Icon(Icons.image, size: 50),
+          NetworkImageWidget(
+            url: wedding.coverPhoto,
+            height: 180,
+            width: double.infinity,
+            memCacheWidth: 900,
+            borderRadius: const BorderRadius.vertical(
+              top: Radius.circular(12),
             ),
           ),
 
@@ -773,7 +759,7 @@ class _IdeasState extends State<Ideas> with TickerProviderStateMixin {
         borderRadius: BorderRadius.circular(12),
         boxShadow: [
           BoxShadow(
-            color: Colors.grey.withOpacity(0.1),
+            color: Colors.grey.withValues(alpha: 0.1),
             spreadRadius: 1,
             blurRadius: 8,
             offset: Offset(0, 2),
@@ -801,7 +787,7 @@ class _IdeasState extends State<Ideas> with TickerProviderStateMixin {
         color: Colors.white,
         boxShadow: [
           BoxShadow(
-            color: Colors.grey.withOpacity(0.1),
+            color: Colors.grey.withValues(alpha: 0.1),
             spreadRadius: 1,
             blurRadius: 8,
             offset: Offset(0, -2),
@@ -825,7 +811,7 @@ class _IdeasState extends State<Ideas> with TickerProviderStateMixin {
               shape: BoxShape.circle,
               boxShadow: [
                 BoxShadow(
-                  color: Color(0xFFE91E63).withOpacity(0.3),
+                  color: Color(0xFFE91E63).withValues(alpha: 0.3),
                   spreadRadius: 2,
                   blurRadius: 8,
                   offset: Offset(0, 4),
@@ -930,7 +916,7 @@ class BlogDetailPage extends StatelessWidget {
               margin: const EdgeInsets.only(left: 8),
               decoration: BoxDecoration(
                 shape: BoxShape.circle,
-                color: Colors.black.withOpacity(0.3),
+                color: Colors.black.withValues(alpha: 0.3),
               ),
               child: IconButton(
                 icon: const Icon(Icons.arrow_back, color: Colors.white),
@@ -944,11 +930,10 @@ class BlogDetailPage extends StatelessWidget {
                   // IMAGE
                   Hero(
                     tag: image,
-                    child: Image.network(
-                      image,
+                    child: NetworkImageWidget(
+                      url: image,
                       width: double.infinity,
                       height: double.infinity,
-                      fit: BoxFit.cover,
                     ),
                   ),
 
@@ -959,7 +944,7 @@ class BlogDetailPage extends StatelessWidget {
                         begin: Alignment.bottomCenter,
                         end: Alignment.topCenter,
                         colors: [
-                          Colors.black.withOpacity(0.55),
+                          Colors.black.withValues(alpha: 0.55),
                           Colors.transparent
                         ],
                       ),
@@ -1097,10 +1082,7 @@ class RealWeddingDetailPage extends StatelessWidget {
               ),
               background: Hero(
                 tag: wedding.coverPhoto ?? "",
-                child: Image.network(
-                  wedding.coverPhoto ?? "",
-                  fit: BoxFit.cover,
-                ),
+                child: NetworkImageWidget(url: wedding.coverPhoto ?? "", fit: BoxFit.cover),
               ),
             ),
           ),
@@ -1178,11 +1160,28 @@ class RealWeddingDetailPage extends StatelessWidget {
                   _sectionTitle("Special Moments"),
                   _textBlock(wedding.specialMoments),
 
-                  _sectionTitle("Outfits"),
-                  _infoCard([
-                    _infoRow(Icons.favorite, "Bride Outfit", wedding.brideOutfit),
-                    _infoRow(Icons.favorite, "Groom Outfit", wedding.groomOutfit),
-                  ]),
+                  if (wedding.brideOutfit.trim().isNotEmpty ||
+                      wedding.groomOutfit.trim().isNotEmpty) ...[
+                    _sectionTitle("Outfits"),
+                    if (wedding.brideOutfit.trim().isNotEmpty)
+                      _outfitCard(
+                        icon: Icons.female_rounded,
+                        role: "BRIDE",
+                        name: wedding.brideName,
+                        description: wedding.brideOutfit,
+                        accent: AppColors.primary,
+                        tint: AppColors.blush,
+                      ),
+                    if (wedding.groomOutfit.trim().isNotEmpty)
+                      _outfitCard(
+                        icon: Icons.male_rounded,
+                        role: "GROOM",
+                        name: wedding.groomName,
+                        description: wedding.groomOutfit,
+                        accent: AppColors.gold,
+                        tint: const Color(0xFFFDF6EF),
+                      ),
+                  ],
 
                   _sectionTitle("Gallery"),
                   _pinterestGallery(wedding.allPhotos, context),
@@ -1244,6 +1243,101 @@ class RealWeddingDetailPage extends StatelessWidget {
     );
   }
 
+  /// One outfit card: a tinted header carrying the role + person, then the
+  /// description at full width underneath.
+  ///
+  /// The old layout put these paragraphs inline after a "Bride Outfit: "
+  /// label inside a Row, which squeezed 300+ characters into a narrow,
+  /// icon-indented column.
+  Widget _outfitCard({
+    required IconData icon,
+    required String role,
+    required String name,
+    required String description,
+    required Color accent,
+    required Color tint,
+  }) {
+    // Descriptions come from a rich-text editor, so they can carry markup.
+    final text = description.replaceAll(RegExp(r'<[^>]*>'), '').trim();
+
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.only(bottom: 12),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: accent.withValues(alpha: 0.18)),
+        boxShadow: const [
+          BoxShadow(color: Colors.black12, blurRadius: 10, offset: Offset(0, 4)),
+        ],
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Container(
+            width: double.infinity,
+            color: tint,
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+            child: Row(
+              children: [
+                Container(
+                  width: 34,
+                  height: 34,
+                  decoration: BoxDecoration(
+                    color: accent.withValues(alpha: 0.14),
+                    shape: BoxShape.circle,
+                  ),
+                  child: Icon(icon, size: 19, color: accent),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        role,
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: 1.1,
+                          color: accent,
+                        ),
+                      ),
+                      if (name.trim().isNotEmpty)
+                        Text(
+                          name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w600,
+                            color: Color(0xFF212121),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(14, 12, 14, 14),
+            child: Text(
+              text,
+              style: const TextStyle(
+                fontSize: 14,
+                height: 1.55,
+                color: Color(0xFF424242),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _timelineTile({required String title, required String date, required String venue}) {
     return Container(
       margin: const EdgeInsets.only(bottom: 14),
@@ -1288,10 +1382,7 @@ class RealWeddingDetailPage extends StatelessWidget {
             tag: "img_$index",
             child: ClipRRect(
               borderRadius: BorderRadius.circular(12),
-              child: Image.network(
-                images[index],
-                fit: BoxFit.cover,
-              ),
+              child: NetworkImageWidget(url: images[index], fit: BoxFit.cover),
             ),
           ),
         );

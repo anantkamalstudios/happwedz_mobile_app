@@ -1,10 +1,10 @@
 import 'dart:convert';
-
 import 'package:carousel_slider/carousel_slider.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:http/http.dart' as http;
 import 'package:shimmer/shimmer.dart';
-
+import 'package:happy_wedz/core/config/api_config.dart';
 import 'custome_theme.dart';
 
 // import 'custome_theme.dart';
@@ -37,7 +37,7 @@ class Moment_plus_home extends StatefulWidget {
       // borderRadius: BorderRadius.circular(18),
       boxShadow: [
         BoxShadow(
-          color: Colors.pink.withOpacity(0.15),
+          color: Colors.pink.withValues(alpha: 0.15),
           blurRadius: 10,
           offset: const Offset(0, 6),
         ),
@@ -60,7 +60,7 @@ class _Moment_plus_homeState extends State<Moment_plus_home> {
       borderRadius: BorderRadius.circular(10),
       boxShadow: [
         BoxShadow(
-          color: Colors.pink.withOpacity(0.15),
+          color: Colors.pink.withValues(alpha: 0.15),
           blurRadius: 10,
           offset: const Offset(0, 6),
         ),
@@ -173,7 +173,7 @@ class _Moment_plus_homeState extends State<Moment_plus_home> {
                         height: 90,
                         width: double.infinity,
                         padding: const EdgeInsets.symmetric(horizontal: 16),
-                        decoration: AppTheme.premiumCard(),
+                        decoration: MpTheme.premiumCard(),
                         child: Row(
                           crossAxisAlignment: CrossAxisAlignment.center,
                           children: [
@@ -221,7 +221,7 @@ class _Moment_plus_homeState extends State<Moment_plus_home> {
                                           style: TextStyle(
                                             fontWeight: FontWeight.w600,
                                             fontSize: 20,
-                                            color: AppTheme
+                                            color: MpTheme
                                                 .primaryColor, // #C31162
                                           ),
                                         ),
@@ -278,7 +278,7 @@ class _Moment_plus_homeState extends State<Moment_plus_home> {
                           decoration: BoxDecoration(
                             color: _heroIndex == index
                                 ? Colors.pink
-                                : Colors.pinkAccent.withOpacity(0.4),
+                                : Colors.pinkAccent.withValues(alpha: 0.4),
                             borderRadius: BorderRadius.circular(10),
                           ),
                         ),
@@ -297,7 +297,7 @@ class _Moment_plus_homeState extends State<Moment_plus_home> {
                             textAlign: TextAlign.center,
                             style: TextStyle(
                               fontSize: 18,
-                              color: AppTheme.primaryColor,
+                              color: MpTheme.primaryColor,
                               fontWeight: FontWeight.bold,
                             ),
                           ),
@@ -495,7 +495,7 @@ class _Moment_plus_homeState extends State<Moment_plus_home> {
                           "Smart photo sharing powered by AI",
                           style: TextStyle(
                             fontWeight: FontWeight.bold,
-                            color: AppTheme.primaryColor
+                            color: MpTheme.primaryColor
                           ),
                         ),
                         const SizedBox(height: 12),
@@ -887,11 +887,13 @@ class _Moment_plus_homeState extends State<Moment_plus_home> {
 
   Future<CoupleData> fetchCoupleSays() async {
     final response = await http.get(
-      Uri.parse("https://happywedz.com/api/what-couples-says-route"),
+      Uri.parse("${ApiConfig.apiBase}/what-couples-says-route"),
     );
-    print(response);
+    debugPrint('${response}');
     final jsonData = json.decode(response.body);
-    print(response.body);
+    // AUDIT FIX (security): response bodies carry user data and are readable
+    // via `adb logcat` in a release build — debug only.
+    if (kDebugMode) debugPrint(response.body);
     return CoupleSayResponse.fromJson(jsonData).data;
   }
 
@@ -905,7 +907,7 @@ class _Moment_plus_homeState extends State<Moment_plus_home> {
       // borderRadius: BorderRadius.circular(18),
       boxShadow: [
         BoxShadow(
-          color: Colors.pink.withOpacity(0.15),
+          color: Colors.pink.withValues(alpha: 0.15),
           blurRadius: 10,
           offset: const Offset(0, 6),
         ),

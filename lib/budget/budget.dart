@@ -1,5 +1,9 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart' show kDebugMode;
+
+import '../core/config/api_config.dart';
+import '../core/core.dart';
 import 'package:fl_chart/fl_chart.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
@@ -25,7 +29,7 @@ class _BudgetPageState extends State<BudgetPage> {
 
 
 
-  final String baseUrl = 'https://happywedz.com/api/budgets';
+  final String baseUrl = '${ApiConfig.apiBase}/budgets';
 
 
 
@@ -46,17 +50,17 @@ class _BudgetPageState extends State<BudgetPage> {
 
   Future<void> _loadSubcategories() async {
     setState(() => isSubcatLoading = true);
-    print('🔄 Fetching vendor types and subcategories...');
+    debugPrint('🔄 Fetching vendor types and subcategories...');
 
     try {
       final response = await http.get(
-        Uri.parse('https://happywedz.com/api/vendor-types/with-subcategories/all'),
+        Uri.parse('${ApiConfig.apiBase}/vendor-types/with-subcategories/all'),
       );
-      print('🌐 Status Code: ${response.statusCode}');
+      debugPrint('🌐 Status Code: ${response.statusCode}');
       if (response.statusCode == 200) {
         final List<dynamic> data = json.decode(response.body);
 
-        print('✅ Found ${data.length} vendor types from API');
+        debugPrint('✅ Found ${data.length} vendor types from API');
         final List<BudgetCategory> tempCategories = [];
         final Map<int, List<SubCategory>> tempMap = {};
 
@@ -69,7 +73,7 @@ class _BudgetPageState extends State<BudgetPage> {
           tempMap[vendorTypeId] = subcats;
           tempCategories.add(BudgetCategory(name: name, vendorTypeId: vendorTypeId));
 
-          print('📂 $name ($vendorTypeId) → ${subcats.length} subcategories');
+          debugPrint('📂 $name ($vendorTypeId) → ${subcats.length} subcategories');
         }
 
         setState(() {
@@ -77,17 +81,17 @@ class _BudgetPageState extends State<BudgetPage> {
           subcategoriesMap = tempMap;
         });
 
-        print('✅ Categories loaded: ${categories.length}');
-        print('✅ Subcategories Map Keys: ${subcategoriesMap.keys.toList()}');
+        debugPrint('✅ Categories loaded: ${categories.length}');
+        debugPrint('✅ Subcategories Map Keys: ${subcategoriesMap.keys.toList()}');
       } else {
-        print('❌ Failed with status: ${response.statusCode}');
+        debugPrint('❌ Failed with status: ${response.statusCode}');
       }
     } catch (e) {
-      print('💥 Error while loading vendor types: $e');
+      debugPrint('💥 Error while loading vendor types: $e');
     }
 
     setState(() => isSubcatLoading = false);
-    print('✅ Finished loading all vendor types');
+    debugPrint('✅ Finished loading all vendor types');
   }
 
 
@@ -122,8 +126,10 @@ class _BudgetPageState extends State<BudgetPage> {
         },
       );
 
-      print('🔹 GET $baseUrl/user/$userId -> ${response.statusCode}');
-      print('Response body: ${response.body}');
+      debugPrint('🔹 GET $baseUrl/user/$userId -> ${response.statusCode}');
+      // AUDIT FIX (security): response bodies carry user data and are readable
+      // via `adb logcat` in a release build — debug only.
+      if (kDebugMode) debugPrint('Response body: ${response.body}');
 
       if (response.statusCode == 200) {
         final data = json.decode(response.body);
@@ -163,7 +169,7 @@ class _BudgetPageState extends State<BudgetPage> {
         setState(() => isLoading = false);
       }
     } catch (e) {
-      print('❌ Error loading budgets: $e');
+      debugPrint('❌ Error loading budgets: $e');
       _showError('Failed to load budgets');
       setState(() => isLoading = false);
     }
@@ -171,7 +177,7 @@ class _BudgetPageState extends State<BudgetPage> {
 
   Future<void> _createBudget(Expense e) async {
     if (userId == null) {
-      print('⚠️ userId is null – cannot create budget');
+      debugPrint('⚠️ userId is null – cannot create budget');
       _showError('User ID not found');
       return;
     }
@@ -190,14 +196,16 @@ class _BudgetPageState extends State<BudgetPage> {
       final token = prefs.getString('auth_token');
 
       if (token == null) {
-        print('⚠️ No auth token found');
+        debugPrint('⚠️ No auth token found');
         _showError('Please log in again');
         return;
       }
 
-      print('🔹 POST $baseUrl');
-      print('🔹 Headers: Authorization: Bearer $token');
-      print('🔹 Body: $body');
+      // AUDIT FIX (security): the bearer token used to be printed in full
+      // here. Release logs are readable via `adb logcat`, so this handed the
+      // user's session to anything that could read the device log.
+      debugPrint('🔹 POST $baseUrl');
+      debugPrint('🔹 Body: $body');
 
       final response = await http.post(
         Uri.parse(baseUrl),
@@ -208,7 +216,7 @@ class _BudgetPageState extends State<BudgetPage> {
         body: body,
       );
 
-      print('Response: ${response.statusCode}, Body: ${response.body}');
+      if (kDebugMode) debugPrint('Response: ${response.statusCode}, Body: ${response.body}');
       final data = json.decode(response.body);
 
       if ((response.statusCode == 200 || response.statusCode == 201) &&
@@ -222,7 +230,7 @@ class _BudgetPageState extends State<BudgetPage> {
         _showError(data['message'] ?? 'Failed to create budget');
       }
     } catch (e) {
-      print('❌ Error creating budget: $e');
+      debugPrint('❌ Error creating budget: $e');
       _showError('Failed to create budget');
     }
   }
@@ -233,7 +241,7 @@ class _BudgetPageState extends State<BudgetPage> {
       final token = prefs.getString('auth_token');
 
       if (token == null) {
-        print('⚠️ No auth token found');
+        debugPrint('⚠️ No auth token found');
         _showError('Please log in again');
         return;
       }
@@ -246,9 +254,9 @@ class _BudgetPageState extends State<BudgetPage> {
         'paid_amount': e.paid,
       });
 
-      print('🔹 PUT $baseUrl/${e.id}');
-      print('🔹 Headers: Authorization: Bearer $token');
-      print('🔹 Body: $body');
+      // AUDIT FIX (security): bearer token no longer logged — see _createBudget.
+      debugPrint('🔹 PUT $baseUrl/${e.id}');
+      debugPrint('🔹 Body: $body');
 
       final response = await http.put(
         Uri.parse('$baseUrl/${e.id}'),
@@ -259,7 +267,7 @@ class _BudgetPageState extends State<BudgetPage> {
         body: body,
       );
 
-      print('Response: ${response.statusCode}, Body: ${response.body}');
+      if (kDebugMode) debugPrint('Response: ${response.statusCode}, Body: ${response.body}');
       final data = json.decode(response.body);
 
       if (response.statusCode == 200 && data['success'] == true) {
@@ -269,7 +277,7 @@ class _BudgetPageState extends State<BudgetPage> {
         _showError(data['message'] ?? 'Failed to update budget');
       }
     } catch (e) {
-      print('❌ Error updating budget: $e');
+      debugPrint('❌ Error updating budget: $e');
       _showError('Failed to update budget');
     }
   }
@@ -280,13 +288,13 @@ class _BudgetPageState extends State<BudgetPage> {
       final token = prefs.getString('auth_token');
 
       if (token == null) {
-        print('⚠️ No auth token found');
+        debugPrint('⚠️ No auth token found');
         _showError('Please log in again');
         return;
       }
 
-      print('🗑 DELETE $baseUrl/$id');
-      print('🔹 Headers: Authorization: Bearer $token');
+      // AUDIT FIX (security): bearer token no longer logged — see _createBudget.
+      debugPrint('🗑 DELETE $baseUrl/$id');
 
       final response = await http.delete(
         Uri.parse('$baseUrl/$id'),
@@ -296,7 +304,7 @@ class _BudgetPageState extends State<BudgetPage> {
         },
       );
 
-      print('DELETE Response: ${response.statusCode}, Body: ${response.body}');
+      if (kDebugMode) debugPrint('DELETE Response: ${response.statusCode}, Body: ${response.body}');
       final data = json.decode(response.body);
 
       if (response.statusCode == 200 && data['success'] == true) {
@@ -306,18 +314,20 @@ class _BudgetPageState extends State<BudgetPage> {
         _showError(data['message'] ?? 'Failed to delete');
       }
     } catch (e) {
-      print('❌ Error deleting budget: $e');
+      debugPrint('❌ Error deleting budget: $e');
       _showError('Failed to delete');
     }
   }
 
 
 
-  void _showSuccess(String msg) => ScaffoldMessenger.of(context)
-      .showSnackBar(SnackBar(content: Text(msg), backgroundColor: Colors.green));
+  void _showSuccess(String msg) {
+    if (mounted) AppSnackbar.success(context, msg);
+  }
 
-  void _showError(String msg) => ScaffoldMessenger.of(context)
-      .showSnackBar(SnackBar(content: Text(msg), backgroundColor: Colors.red));
+  void _showError(String msg) {
+    if (mounted) AppSnackbar.error(context, msg);
+  }
 
   @override
   @override
@@ -369,9 +379,12 @@ class _BudgetPageState extends State<BudgetPage> {
               // 🌸 Body
               Expanded(
                 child: isLoading
-                    ? const Center(
-                  child: CircularProgressIndicator(color: Color(0xFFFF69B4)),
-                )
+                    ? Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: AppSpacing.lg,
+                        ),
+                        child: Skeletons.listCards(count: 4, height: 110),
+                      )
                     : RefreshIndicator(
                   onRefresh: _loadBudgets,
                   child: SingleChildScrollView(
@@ -542,14 +555,14 @@ class _BudgetPageState extends State<BudgetPage> {
   BoxDecoration _cardStyle() => BoxDecoration(
     color: Colors.white,
     borderRadius: BorderRadius.circular(16),
-    boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.05), blurRadius: 10)],
+    boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.05), blurRadius: 10)],
   );
 
   void _showAddExpenseDialog() {
-    print('🟢 Opening Add Expense Dialog');
-    print('   → subcategoriesMap keys: ${subcategoriesMap.keys.toList()}');
+    debugPrint('🟢 Opening Add Expense Dialog');
+    debugPrint('   → subcategoriesMap keys: ${subcategoriesMap.keys.toList()}');
     if (isSubcatLoading) {
-      print('⚠️ Tried to open while subcategories are still loading');
+      debugPrint('⚠️ Tried to open while subcategories are still loading');
       _showError('Please wait, loading categories...');
       return;
     }
@@ -576,7 +589,7 @@ class _BudgetPageState extends State<BudgetPage> {
     List<SubCategory> getSubcatsForSelectedCat() {
       if (selectedCat < 0 || selectedCat >= categories.length) return [];
       final vendorTypeId = categories[selectedCat].vendorTypeId;
-      print('🔎 Getting subcategories for vendorTypeId: $vendorTypeId');
+      debugPrint('🔎 Getting subcategories for vendorTypeId: $vendorTypeId');
       return subcategoriesMap[vendorTypeId] ?? [];
     }
 
@@ -603,8 +616,8 @@ class _BudgetPageState extends State<BudgetPage> {
                       selectedCat = v!;
                       selectedSubcatId = null;
                     });
-                    print('📍 Category changed → ${categories[selectedCat].name} (vendorTypeId: ${categories[selectedCat].vendorTypeId})');
-                    print('📦 Available subcats for this: ${subcategoriesMap[categories[selectedCat].vendorTypeId]?.length ?? 0}');
+                    debugPrint('📍 Category changed → ${categories[selectedCat].name} (vendorTypeId: ${categories[selectedCat].vendorTypeId})');
+                    debugPrint('📦 Available subcats for this: ${subcategoriesMap[categories[selectedCat].vendorTypeId]?.length ?? 0}');
                   },
 
 
@@ -617,7 +630,7 @@ class _BudgetPageState extends State<BudgetPage> {
                 Builder(
                   builder: (context) {
                     final subcats = getSubcatsForSelectedCat();
-                    print('🟣 Building Subcategory Dropdown → ${subcats.length} found');
+                    debugPrint('🟣 Building Subcategory Dropdown → ${subcats.length} found');
                     if (isSubcatLoading) {
                       return const Center(child: CircularProgressIndicator());
                     }
@@ -630,7 +643,7 @@ class _BudgetPageState extends State<BudgetPage> {
                           ? null
                           : (v) => setState(() {
                         selectedSubcatId = v;
-                        print('✅ Subcategory selected: $v');
+                        debugPrint('✅ Subcategory selected: $v');
                       }),
                       decoration: const InputDecoration(labelText: 'Subcategory'),
                       hint: const Text('Select Subcategory'),

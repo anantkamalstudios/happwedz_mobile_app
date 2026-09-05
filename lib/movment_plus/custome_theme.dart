@@ -1,9 +1,7 @@
-import 'dart:ui';
 
-import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 
-class AppTheme {
+class MpTheme {
   static const Color pink = Color(0xFFFF69B4);
   static Color primaryColor = Color(0xFFC31162);
   static const Color lightPink = Color(0xFFFFB6C1);
@@ -27,7 +25,7 @@ class AppTheme {
       border: border,
       boxShadow: [
         BoxShadow(
-          color: Colors.pink.withOpacity(0.15),
+          color: Colors.pink.withValues(alpha: 0.15),
           blurRadius: 10,
           offset: const Offset(0, 6),
         )

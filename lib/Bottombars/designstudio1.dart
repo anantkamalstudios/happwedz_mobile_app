@@ -1,208 +1,305 @@
 import 'dart:io';
 //
 // import 'package:flutter/material.dart';
+
+import '../core/core.dart';
 //
 //
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 
 import 'designstudio22.dart';
+import 'design_studio_ui.dart';
 //
 // import 'package:flutter/material.dart';
 // import 'package:image_picker/image_picker.dart';
 //
 class VirtualTryOnScreennnnnnn extends StatelessWidget {
-  const VirtualTryOnScreennnnnnn({Key? key}) : super(key: key);
+  const VirtualTryOnScreennnnnnn({super.key});
+
+  /// The three experiences this flow actually leads to. Nothing invented —
+  /// each one maps to a real card on [VirtualDesignBrideScreen].
+  static const List<(IconData, String, String, bool)> _capabilities = [
+    (
+      Icons.brush_rounded,
+      'Makeup Try-On',
+      'Foundation, lips, eyes and more — tuned live',
+      true,
+    ),
+    (
+      Icons.diamond_outlined,
+      'Jewellery Try-On',
+      'Necklaces, maang tikka and earrings',
+      false,
+    ),
+    (
+      Icons.checkroom_rounded,
+      'Outfit Try-On',
+      'Lehengas, sarees and gowns',
+      false,
+    ),
+  ];
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      body: Container(
-        decoration: const BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-            colors: [
-              Color(0xFFFF69B4),
-              Color(0xFFFFB6C1),
-              Colors.white,
-            ],
-            stops: [0.0, 0.3, 0.6],
+      backgroundColor: AppColors.background,
+      body: Column(
+        children: [
+          // ---- App bar ----
+          // This screen is a bottom-nav root, so it carries no back button.
+          GradientHeader(
+            gradient: AppColors.brandGradientH,
+            padding: const EdgeInsets.fromLTRB(
+              AppSpacing.xl,
+              AppSpacing.md,
+              AppSpacing.xl,
+              AppSpacing.xl,
+            ),
+            child: StudioContent(
+              child: Row(
+                children: [
+                  Container(
+                    width: 42,
+                    height: 42,
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: 0.18),
+                      shape: BoxShape.circle,
+                      border: Border.all(
+                        color: Colors.white.withValues(alpha: 0.28),
+                      ),
+                    ),
+                    child: const Icon(
+                      Icons.auto_awesome_rounded,
+                      color: Colors.white,
+                      size: 21,
+                    ),
+                  ),
+                  const SizedBox(width: AppSpacing.md),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          'HappyWedz Studio',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: AppText.pageTitle.copyWith(
+                            color: AppColors.textOnPrimary,
+                          ),
+                        ),
+                        Text(
+                          'Virtual try-on',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: AppText.caption.copyWith(
+                            color: Colors.white.withValues(alpha: 0.88),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
           ),
-        ),
-        child: SafeArea(
-          child: Column(
-            children: [
-              // App Bar
-              // Padding(
-              //   padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
-              //   child: Row(
-              //     children: [
-              //
-              //       // IconButton(
-              //       //   icon: const Icon(Icons.arrow_back_ios, color: Colors.white),
-              //       //   onPressed: () {
-              //       //     // Navigate back
-              //       //   },
-              //       // ),
-              //       // const Text(
-              //       //   'Nashik',
-              //       //   style: TextStyle(
-              //       //     color: Colors.white,
-              //       //     fontSize: 14,
-              //       //     fontWeight: FontWeight.w400,
-              //       //   ),
-              //       // ),
-              //       // const Spacer(),
-              //       Center(
-              //         child: const Text(
-              //           'Design Studio',
-              //           style: TextStyle(
-              //             color: Colors.white,
-              //             fontSize: 17,
-              //             fontWeight: FontWeight.w600,
-              //           ),
-              //         ),
-              //       ),
-              //       // const Spacer(),
-              //       // const SizedBox(width: 56), // Balance the back button
-              //     ],
-              //   ),
-              // ),
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
-                child: Row(
+
+          // ---- Body ----
+          Expanded(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(
+                AppSpacing.lg,
+                AppSpacing.xxl,
+                AppSpacing.lg,
+                AppSpacing.xxxl,
+              ),
+              child: StudioContent(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Expanded(
-                      child: Center(
-                        child: Text(
-                          'Design Studio',
-                          style: TextStyle(
-                            color: Colors.white,
-                            fontSize: 17,
-                            fontWeight: FontWeight.w600,
+                    FadeSlideIn(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const StudioEyebrow(
+                            label: 'AI POWERED',
+                            icon: Icons.auto_awesome_rounded,
+                            onCanvas: false,
+                          ),
+                          const SizedBox(height: AppSpacing.md),
+                          Text(
+                            'See your look\nbefore the big day',
+                            style: AppText.displaySm.copyWith(
+                              height: 1.15,
+                              letterSpacing: -0.4,
+                            ),
+                          ),
+                          const SizedBox(height: AppSpacing.sm),
+                          Text(
+                            'Upload one photo and try your bridal look on '
+                            'in seconds.',
+                            style: AppText.body.copyWith(
+                              color: AppColors.textSecondary,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+
+                    const SizedBox(height: AppSpacing.xxl),
+
+                    for (int i = 0; i < _capabilities.length; i++)
+                      Padding(
+                        padding: EdgeInsets.only(
+                          bottom: i == _capabilities.length - 1
+                              ? 0
+                              : AppSpacing.md,
+                        ),
+                        child: FadeSlideIn.staggered(
+                          index: i + 1,
+                          child: _CapabilityTile(
+                            icon: _capabilities[i].$1,
+                            title: _capabilities[i].$2,
+                            description: _capabilities[i].$3,
+                            available: _capabilities[i].$4,
                           ),
                         ),
                       ),
+
+                    const SizedBox(height: AppSpacing.xxl),
+
+                    PremiumButton(
+                      label: 'Get Started',
+                      trailingIcon: Icons.arrow_forward_rounded,
+                      onPressed: () {
+                        Navigator.push(
+                          context,
+                          AnimatedPageRoute(
+                            page: const VirtualDesignChooseScreen(),
+                            style: PageTransitionStyle.slideRight,
+                          ),
+                        );
+                      },
+                    ),
+
+                    const SizedBox(height: AppSpacing.md),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        const Icon(
+                          Icons.lock_outline_rounded,
+                          size: 13,
+                          color: AppColors.textTertiary,
+                        ),
+                        const SizedBox(width: 6),
+                        Flexible(
+                          child: Text(
+                            'Photos are processed securely and deleted '
+                            'after processing.',
+                            style: AppText.caption,
+                          ),
+                        ),
+                      ],
                     ),
                   ],
                 ),
               ),
-
-              // Main Content
-              Expanded(
-                child: Stack(
-                  children: [
-                    // Background image with camera frame
-                    Positioned.fill(
-                      child: Container(
-                        color: Colors.black,
-                        child: Stack(
-                          children: [
-                            // Placeholder for camera/image
-                            Center(
-                              child: Container(
-                                width: double.infinity,
-                                height: double.infinity,
-                                decoration: BoxDecoration(
-                                  color: Colors.grey[900],
-                                ),
-                                child: Image.asset(
-                                  'assets/1g.png',
-                                  fit: BoxFit.cover,
-                                  errorBuilder: (context, error, stackTrace) {
-                                    return Container(
-                                      color: Colors.grey[800],
-                                    );
-                                  },
-                                ),
-                              ),
-                            ),
-                            // Corner brackets overlay
-                            CustomPaint(
-                              size: Size.infinite,
-                              painter: FrameBracketsPainter(),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-
-                    // Content overlay - positioned inside the frame
-// Content overlay - positioned inside the frame
-                    Center(
-                      child: Padding(
-                        padding: const EdgeInsets.only(top: 100), // Push content down
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 40),
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              const Text(
-                                'VIRTUAL TRY-ON',
-                                style: TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 32, // Larger font
-                                  fontWeight: FontWeight.bold,
-                                  letterSpacing: 2.0, // More spacing
-                                ),
-                                textAlign: TextAlign.center,
-                              ),
-                              const SizedBox(height: 20), // More space
-                              const Text(
-                                'Wedding fit is an innovative idea that helps you find your perfect clothes.',
-                                style: TextStyle(
-                                  color: Colors.white70, // Slightly transparent
-                                  fontSize: 15,
-                                  fontWeight: FontWeight.w400,
-                                  height: 1.5,
-                                ),
-                                textAlign: TextAlign.center,
-                              ),
-                              const SizedBox(height: 20),
-
-                              // Get Started button
-                              SizedBox(
-                                width: 180, // Adjusted width
-                                child: ElevatedButton(
-                                  onPressed: () {
-                                    Navigator.push(
-                                        context,
-                                        MaterialPageRoute(builder: (context) => const VirtualDesignChooseScreen()),
-                                      );
-                                  },
-                                  style: ElevatedButton.styleFrom(
-                                    backgroundColor: const Color(0xFFFF4081),
-                                    foregroundColor: Colors.white,
-                                    padding: const EdgeInsets.symmetric(vertical: 10),
-                                    shape: RoundedRectangleBorder(
-                                      borderRadius: BorderRadius.circular(25),
-                                    ),
-                                    elevation: 2,
-                                  ),
-                                  child: const Text(
-                                    'Get Started',
-                                    style: TextStyle(
-                                      fontSize: 16,
-                                      fontWeight: FontWeight.w600,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),                  ],
-                ),
-              ),
-            ],
+            ),
           ),
-        ),
+        ],
       ),
     );
   }
+}
 
+/// One try-on experience on the studio landing screen.
+class _CapabilityTile extends StatelessWidget {
+  const _CapabilityTile({
+    required this.icon,
+    required this.title,
+    required this.description,
+    required this.available,
+  });
+
+  final IconData icon;
+  final String title;
+  final String description;
+  final bool available;
+
+  @override
+  Widget build(BuildContext context) {
+    return AppCard.outlined(
+      padding: const EdgeInsets.all(AppSpacing.lg),
+      child: Row(
+        children: [
+          Container(
+            width: 44,
+            height: 44,
+            decoration: BoxDecoration(
+              color: available ? AppColors.blushDeep : AppColors.background,
+              borderRadius: AppRadii.rMd,
+            ),
+            child: Icon(
+              icon,
+              size: 21,
+              color: available ? AppColors.primary : AppColors.textTertiary,
+            ),
+          ),
+          const SizedBox(width: AppSpacing.md),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Row(
+                  children: [
+                    Flexible(
+                      child: Text(
+                        title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: AppText.cardTitle,
+                      ),
+                    ),
+                    if (!available) ...[
+                      const SizedBox(width: AppSpacing.sm),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 7,
+                          vertical: 2,
+                        ),
+                        decoration: BoxDecoration(
+                          color: AppColors.background,
+                          borderRadius: AppRadii.rPill,
+                          border: Border.all(color: AppColors.divider),
+                        ),
+                        child: Text(
+                          'Soon',
+                          style: AppText.caption.copyWith(
+                            color: AppColors.textTertiary,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  description,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: AppText.cardSubtitle,
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 // Custom painter for corner brackets
@@ -323,7 +420,7 @@ class FrameBracketsPainter extends CustomPainter {
 //                 //         borderRadius: BorderRadius.circular(16),
 //                 //         boxShadow: [
 //                 //           BoxShadow(
-//                 //             color: Colors.black.withOpacity(0.08),
+//                 //             color: Colors.black.withValues(alpha: 0.08),
 //                 //             blurRadius: 8,
 //                 //             offset: const Offset(0, 4),
 //                 //           ),
@@ -381,7 +478,7 @@ class FrameBracketsPainter extends CustomPainter {
 //                         borderRadius: BorderRadius.circular(16),
 //                         boxShadow: [
 //                           BoxShadow(
-//                             color: Colors.black.withOpacity(0.08),
+//                             color: Colors.black.withValues(alpha: 0.08),
 //                             blurRadius: 8,
 //                             offset: const Offset(0, 4),
 //                           ),
@@ -461,7 +558,7 @@ class FrameBracketsPainter extends CustomPainter {
 //                   image: widget.userImage != null
 //                       ? Image.file(widget.userImage!, fit: BoxFit.cover).image
 //                       : _placeholderImage,
-//                   // overlayColor: Colors.pink.withOpacity(0.5), // virtual makeup effect
+//                   // overlayColor: Colors.pink.withValues(alpha: 0.5), // virtual makeup effect
 //                 ),
 //
 //                 // ✅ Complete Looks tab: just content
@@ -525,7 +622,7 @@ class FrameBracketsPainter extends CustomPainter {
 //     return Container(
 //       decoration: BoxDecoration(
 //         color: Colors.white,
-//         boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.06), blurRadius: 10)],
+//         boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.06), blurRadius: 10)],
 //       ),
 //       child: SafeArea(
 //         top: false,
@@ -580,567 +677,272 @@ class Brand {
 
 
 class VirtualDesignChooseScreen extends StatelessWidget {
-  const VirtualDesignChooseScreen({Key? key}) : super(key: key);
+  const VirtualDesignChooseScreen({super.key});
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      body: Container(
-        decoration: const BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-            colors: [
-              Color(0xFFFF69B4),
-              Color(0xFFFFB6C1),
-              Colors.white,
-            ],
-            stops: [0.0, 0.3, 0.6],
-          ),
-        ),
-        child: SafeArea(
-          child: Column(
-            children: [
-              // App Bar
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
-                child: Row(
-                  children: [
-                    IconButton(
-                      icon: const Icon(Icons.arrow_back_ios, color: Colors.white),
-                      onPressed: () {
-                        Navigator.pop(context);
-                      },
-                    ),
-                    const Text(
-                      'Nashik',
-                      style: TextStyle(
-                        color: Colors.white,
-                        fontSize: 14,
-                        fontWeight: FontWeight.w400,
+    // Same three options, same order, same tap behaviour as before — only the
+    // presentation and the availability signal are new.
+    const options = <(String, String, String, bool)>[
+      ('Bride', 'assets/bride.png', 'Makeup, jewellery and outfit try-on', true),
+      ('Groom', 'assets/groom.png', 'Sherwani and accessory try-on', false),
+      ('Others', 'assets/other.png', 'Looks for the rest of the party', false),
+    ];
+
+    return _StudioPageShell(
+      title: 'Visual Design',
+      eyebrow: 'STEP 1',
+      heading: 'Who are we styling?',
+      subheading:
+          'Pick a profile to see the try-on experiences built for it.',
+      children: [
+        for (int i = 0; i < options.length; i++)
+          Padding(
+            padding: EdgeInsets.only(
+              bottom: i == options.length - 1 ? 0 : AppSpacing.lg,
+            ),
+            child: FadeSlideIn.staggered(
+              index: i,
+              child: StudioOptionCard(
+                title: options[i].$1,
+                imagePath: options[i].$2,
+                subtitle: options[i].$3,
+                available: options[i].$4,
+                onTap: () {
+                  if (options[i].$1 == 'Bride') {
+                    Navigator.push(
+                      context,
+                      AnimatedPageRoute(
+                        page: const VirtualDesignBrideScreen(),
+                        style: PageTransitionStyle.slideRight,
                       ),
-                    ),
-                    const Spacer(),
-                    const Text(
-                      'Visual Design',
-                      style: TextStyle(
-                        color: Colors.white,
-                        fontSize: 17,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    const Spacer(),
-                    const SizedBox(width: 56),
-                  ],
-                ),
+                    );
+                  } else {
+                    AppSnackbar.info(
+                      context,
+                      '${options[i].$1} try-on is coming soon.',
+                    );
+                  }
+                },
               ),
-
-              // const SizedBox(height: 20),
-
-              // Main Content
-              Expanded(
-                child: SingleChildScrollView(
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 20),
-                    child: Column(
-                      children: [
-                        // Header with close icon
-                        // Row(
-                        //   mainAxisAlignment: MainAxisAlignment.center,
-                        //   children: [
-                        //     const Spacer(),
-                        //     Image.asset(
-                        //       'assets/logo.png', // Your logo
-                        //       height: 40,
-                        //       errorBuilder: (context, error, stackTrace) {
-                        //         return const Icon(
-                        //           Icons.celebration,
-                        //           size: 40,
-                        //           color: Color(0xFFFF4081),
-                        //         );
-                        //       },
-                        //     ),
-                        //     const Spacer(),
-                        //     IconButton(
-                        //       icon: const Icon(Icons.close, color: Colors.grey),
-                        //       onPressed: () {
-                        //         Navigator.pop(context);
-                        //       },
-                        //     ),
-                        //   ],
-                        // ),
-                        //
-                        // const SizedBox(height: 10),
-
-                        // Title
-                        const Text(
-                          'CHOOSE ONE',
-                          style: TextStyle(
-                            fontSize: 24,
-                            fontWeight: FontWeight.bold,
-                            color: Color(0xFFFF4081),
-                            letterSpacing: 1.2,
-                          ),
-                        ),
-
-                        const SizedBox(height: 8),
-
-                        // Subtitle
-                        const Text(
-                          'Completely fill the screen with a single person photo',
-                          style: TextStyle(
-                            fontSize: 13,
-                            color: Colors.black87,
-                            fontWeight: FontWeight.w400,
-                          ),
-                          textAlign: TextAlign.center,
-                        ),
-
-                        const SizedBox(height: 30),
-// Vertical list of options (like Figma)
-                        Column(
-                          children: [
-                            _buildOptionCard(
-                              context,
-                              'Bride',
-                              'assets/bride.png',
-                                  () {
-                                // Navigate to bride selection
-                                    Navigator.push(
-                                      context,
-                                      MaterialPageRoute(builder: (context) => const VirtualDesignBrideScreen()),
-                                    );
-                              },
-                            ),
-                            const SizedBox(height: 20),
-                            _buildOptionCard(
-                              context,
-                              'Groom',
-                              'assets/groom.png',
-                                  () {
-                                // Navigate to groom selection
-                              },
-                            ),
-                            const SizedBox(height: 20),
-                            _buildOptionCard(
-                              context,
-                              'Others',
-                              'assets/other.png',
-                                  () {
-                                // Navigate to others selection
-                              },
-                            ),
-                          ],
-                        ),
-
-                        const SizedBox(height: 20),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-
-
-            ],
+            ),
           ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildOptionCard(
-      BuildContext context,
-      String title,
-      String imagePath,
-      VoidCallback onTap,
-      ) {
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        width: 377, // Figma width
-        height: 310, // Figma height
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(15),
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withOpacity(0.1),
-              blurRadius: 10,
-              offset: const Offset(0, 5),
+        const SizedBox(height: AppSpacing.lg),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            const Icon(
+              Icons.photo_camera_front_outlined,
+              size: 14,
+              color: AppColors.textTertiary,
+            ),
+            const SizedBox(width: 6),
+            Flexible(
+              child: Text(
+                'Works best with a single-person photo that fills the frame.',
+                style: AppText.caption,
+              ),
             ),
           ],
         ),
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(15),
-          child: Stack(
-            fit: StackFit.expand,
-            children: [
-              // Image
-              Image.asset(
-                imagePath,
-                fit: BoxFit.cover,
-                errorBuilder: (context, error, stackTrace) {
-                  return Container(
-                    color: Colors.grey[300],
-                    child: const Icon(
-                      Icons.person,
-                      size: 60,
-                      color: Colors.grey,
-                    ),
-                  );
-                },
-              ),
-              // Gradient overlay
-              Container(
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                    colors: [
-                      Colors.transparent,
-                      Colors.black.withOpacity(0.7),
-                    ],
-                    stops: const [0.5, 1.0],
-                  ),
-                ),
-              ),
-              // Title at bottom
-              Positioned(
-                bottom: 20,
-                left: 0,
-                right: 0,
-                child: Text(
-                  title,
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 20,
-                    fontWeight: FontWeight.bold,
-                    letterSpacing: 1.3,
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
+      ],
     );
   }
-
 }
 
+/// Shared translucent app bar for the studio flow.
+///
+/// Kept as-is for every existing caller; it now simply defers to the shared
+/// [StudioTopBar] so the whole studio has one header treatment.
+class _StudioAppBar extends StatelessWidget {
+  const _StudioAppBar({required this.title});
 
+  final String title;
 
-class VirtualDesignBrideScreen extends StatelessWidget {
-  const VirtualDesignBrideScreen({Key? key}) : super(key: key);
+  @override
+  Widget build(BuildContext context) => StudioTopBar(title: title);
+}
+
+/// Standard page shell for the studio's light "choose something" screens:
+/// brand header band, headline block, scrollable body and an optional
+/// pinned action bar.
+///
+/// Presentation only — it takes widgets and renders them.
+class _StudioPageShell extends StatelessWidget {
+  const _StudioPageShell({
+    required this.title,
+    required this.heading,
+    required this.children,
+    this.eyebrow,
+    this.subheading,
+    this.bottomBar,
+  });
+
+  final String title;
+  final String heading;
+  final List<Widget> children;
+  final String? eyebrow;
+  final String? subheading;
+  final Widget? bottomBar;
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      body: Container(
-        decoration: const BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-            colors: [
-              Color(0xFFFF69B4),
-              Color(0xFFFFB6C1),
-              Colors.white,
-            ],
-            stops: [0.0, 0.3, 0.6],
-          ),
-        ),
-        child: SafeArea(
-          child: Column(
-            children: [
-              // App Bar
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
-                child: Row(
-                  children: [
-                    IconButton(
-                      icon: const Icon(Icons.arrow_back_ios, color: Colors.white),
-                      onPressed: () {
-                        Navigator.pop(context);
-                      },
-                    ),
-                    const Text(
-                      'Nashik',
-                      style: TextStyle(
-                        color: Colors.white,
-                        fontSize: 14,
-                        fontWeight: FontWeight.w400,
-                      ),
-                    ),
-                    const Spacer(),
-                    const Text(
-                      'Visual Design',
-                      style: TextStyle(
-                        color: Colors.white,
-                        fontSize: 17,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    const Spacer(),
-                    const SizedBox(width: 56),
-                  ],
-                ),
-              ),
-
-              const SizedBox(height: 20),
-
-              // Main Content
-              Expanded(
-                child: SingleChildScrollView(
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 20),
+      backgroundColor: AppColors.background,
+      body: Column(
+        children: [
+          GradientHeader(
+            gradient: AppColors.brandGradientH,
+            padding: const EdgeInsets.only(bottom: AppSpacing.xl),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                _StudioAppBar(title: title),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(
+                    AppSpacing.xl,
+                    AppSpacing.sm,
+                    AppSpacing.xl,
+                    0,
+                  ),
+                  child: StudioContent(
                     child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
                       children: [
-                        // Logo/Icon with close button
-                        // Row(
-                        //   mainAxisAlignment: MainAxisAlignment.center,
-                        //   children: [
-                        //     const Spacer(),
-                        //     Image.asset(
-                        //       'assets/logo.png',
-                        //       height: 50,
-                        //       errorBuilder: (context, error, stackTrace) {
-                        //         return const Icon(
-                        //           Icons.celebration,
-                        //           size: 50,
-                        //           color: Color(0xFFFF4081),
-                        //         );
-                        //       },
-                        //     ),
-                        //     const Spacer(),
-                        //     IconButton(
-                        //       icon: const Icon(Icons.close, color: Colors.grey),
-                        //       onPressed: () {
-                        //         Navigator.pop(context);
-                        //       },
-                        //     ),
-                        //   ],
-                        // ),
-                        //
-                        // const SizedBox(height: 15),
-
-                        // Title
-                        const Text(
-                          'Choose one',
-                          style: TextStyle(
-                            fontSize: 22,
-                            fontWeight: FontWeight.bold,
-                            color: Color(0xFFFF4081),
+                        if (eyebrow != null) ...[
+                          StudioEyebrow(label: eyebrow!),
+                          const SizedBox(height: AppSpacing.md),
+                        ],
+                        Text(
+                          heading,
+                          style: AppText.displaySm.copyWith(
+                            color: AppColors.textOnPrimary,
+                            letterSpacing: -0.3,
                           ),
                         ),
-
-                        const SizedBox(height: 8),
-
-                        // Subtitle
-                        const Text(
-                          'Completely fill the screen with a single person photo',
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: Colors.black87,
-                            fontWeight: FontWeight.w400,
+                        if (subheading != null) ...[
+                          const SizedBox(height: AppSpacing.xs),
+                          Text(
+                            subheading!,
+                            style: AppText.bodySm.copyWith(
+                              color: Colors.white.withValues(alpha: 0.88),
+                            ),
                           ),
-                          textAlign: TextAlign.center,
-                        ),
-
-                        const SizedBox(height: 25),
-
-                        // Main Image Card with "MAKEUP TRY ON" button
-                        GestureDetector(
-                          onTap: (){
-                            Navigator.push(
-                              context,
-                              MaterialPageRoute(builder: (context) => const PrivacyPopupDialog()));
-                          },
-                          child: _buildImageCard(
-                            context,
-                            'assets/group3.png',
-                            'MAKEUP TRY ON',
-                            width: 430,
-                            height: 400,
-                          ),
-                        ),
-
-                        const SizedBox(height: 20),
-
-                        // Second Image Card with "JEWELLERY TRY ON" button
-                        _buildImageCard(
-                          context,
-                          'assets/group2.png',
-                          'JEWELLERY TRY ON',
-                          width: 430,
-                          height: 400,
-                        ),
-
-                        const SizedBox(height: 20),
-
-                        // Third Image Card with "OUTFIT TRY ON" button
-                        _buildImageCard(
-                          context,
-                          'assets/group1.png',
-                          'OUTFIT TRY ON',
-                          width: 430,
-                          height: 400,
-                        ),
-
-                        const SizedBox(height: 30),
+                        ],
                       ],
                     ),
                   ),
                 ),
+              ],
+            ),
+          ),
+
+          Expanded(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(
+                AppSpacing.lg,
+                AppSpacing.xl,
+                AppSpacing.lg,
+                AppSpacing.xxxl,
               ),
-
-              // // Bottom Navigation Bar
-              // Container(
-              //   decoration: const BoxDecoration(
-              //     color: Color(0xFFFF4081),
-              //     borderRadius: BorderRadius.only(
-              //       topLeft: Radius.circular(20),
-              //       topRight: Radius.circular(20),
-              //     ),
-              //   ),
-              //   padding: const EdgeInsets.symmetric(vertical: 10),
-              //   child: Row(
-              //     mainAxisAlignment: MainAxisAlignment.spaceAround,
-              //     children: [
-              //       _buildNavItem(Icons.home, 'Home', false),
-              //       _buildNavItem(Icons.photo_library, 'Wardrobe', false),
-              //       _buildNavItem(Icons.camera_alt, '', false, isCenter: true),
-              //       _buildNavItem(Icons.bookmark, 'Saved', false),
-              //       _buildNavItem(Icons.person, 'Profile', false),
-              //     ],
-              //   ),
-              // ),
-            ],
+              child: StudioContent(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: children,
+                ),
+              ),
+            ),
           ),
-        ),
-      ),
-    );
-  }
 
-  Widget _buildImageCard(
-      BuildContext context,
-      String imagePath,
-      String buttonText, {
-        required double width,
-        required double height,
-      }) {
-    return Container(
-      width: width,
-      height: height,
-      decoration: BoxDecoration(
-        color: Colors.black,
-        borderRadius: BorderRadius.circular(15),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withOpacity(0.2),
-            blurRadius: 10,
-            offset: const Offset(0, 5),
-          ),
+          if (bottomBar != null)
+            Container(
+              decoration: const BoxDecoration(
+                color: AppColors.surface,
+                border: Border(top: BorderSide(color: AppColors.divider)),
+              ),
+              child: SafeArea(
+                top: false,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(
+                    AppSpacing.lg,
+                    AppSpacing.md,
+                    AppSpacing.lg,
+                    AppSpacing.md,
+                  ),
+                  child: StudioContent(child: bottomBar!),
+                ),
+              ),
+            ),
         ],
       ),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(15),
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            // Background Image
-            Image.asset(
-              imagePath,
-              fit: BoxFit.cover,
-              errorBuilder: (context, error, stackTrace) {
-                return Container(
-                  color: Colors.grey[800],
-                  child: const Center(
-                    child: Icon(
-                      Icons.person,
-                      size: 80,
-                      color: Colors.grey,
-                    ),
-                  ),
-                );
-              },
-            ),
-
-            // Corner brackets overlay
-            // CustomPaint(
-            //   size: Size.infinite,
-            //   painter: CornerBracketsPainter(),
-            // ),
-
-            // Button at bottom
-            Positioned(
-                bottom: 25,
-                left: 60,   // increased padding
-                right: 60,
-              child: ElevatedButton(
-                onPressed: () {
-                  // Navigate to try-on screen
-                },
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFFFF4081),
-                  foregroundColor: Colors.white,
-                  padding: const EdgeInsets.symmetric(vertical: 14),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(25),
-                  ),
-                  elevation: 0,
-                ),
-                child: Text(
-                  buttonText,
-                  style: const TextStyle(
-                    fontSize: 15,
-                    fontWeight: FontWeight.w600,
-                    letterSpacing: 0.5,
-                  ),
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
     );
   }
+}
 
-  Widget _buildNavItem(IconData icon, String label, bool isActive,
-      {bool isCenter = false}) {
-    if (isCenter) {
-      return Container(
-        width: 56,
-        height: 56,
-        decoration: const BoxDecoration(
-          color: Colors.white,
-          shape: BoxShape.circle,
-        ),
-        child: Icon(
-          icon,
-          color: const Color(0xFFFF4081),
-          size: 30,
-        ),
-      );
-    }
+class VirtualDesignBrideScreen extends StatelessWidget {
+  const VirtualDesignBrideScreen({super.key});
 
-    return Column(
-      mainAxisSize: MainAxisSize.min,
+  @override
+  Widget build(BuildContext context) {
+    return _StudioPageShell(
+      title: 'Visual Design',
+      eyebrow: 'STEP 2',
+      heading: 'Choose an experience',
+      subheading: 'Start with makeup — the rest are on the way.',
       children: [
-        Icon(
-          icon,
-          color: isActive ? Colors.white : Colors.white70,
-          size: 24,
+        FadeSlideIn.staggered(
+          index: 0,
+          child: StudioOptionCard(
+            title: 'Makeup Try-On',
+            subtitle: 'Foundation, lips, eyes and more, tuned live',
+            imagePath: 'assets/group3.png',
+            fallbackIcon: Icons.face_retouching_natural_rounded,
+            onTap: () => _openConsent(context),
+          ),
         ),
-        const SizedBox(height: 4),
-        Text(
-          label,
-          style: TextStyle(
-            color: isActive ? Colors.white : Colors.white70,
-            fontSize: 11,
-            fontWeight: isActive ? FontWeight.w600 : FontWeight.w400,
+        const SizedBox(height: AppSpacing.lg),
+        FadeSlideIn.staggered(
+          index: 1,
+          child: StudioOptionCard(
+            title: 'Jewellery Try-On',
+            subtitle: 'Necklaces, maang tikka and earrings',
+            imagePath: 'assets/group2.png',
+            fallbackIcon: Icons.diamond_outlined,
+            available: false,
+            onTap: () => AppSnackbar.info(
+              context,
+              'Jewellery try-on is coming soon.',
+            ),
+          ),
+        ),
+        const SizedBox(height: AppSpacing.lg),
+        FadeSlideIn.staggered(
+          index: 2,
+          child: StudioOptionCard(
+            title: 'Outfit Try-On',
+            subtitle: 'Lehengas, sarees and gowns',
+            imagePath: 'assets/group1.png',
+            fallbackIcon: Icons.checkroom_rounded,
+            available: false,
+            onTap: () => AppSnackbar.info(
+              context,
+              'Outfit try-on is coming soon.',
+            ),
           ),
         ),
       ],
+    );
+  }
+
+  /// Consent gate. Presented as a real modal — it used to be pushed as an
+  /// opaque page route, which rendered the dialog on a bare background.
+  void _openConsent(BuildContext context) {
+    showDialog<void>(
+      context: context,
+      barrierColor: StudioTokens.canvas.withValues(alpha: 0.55),
+      builder: (_) => const PrivacyPopupDialog(),
     );
   }
 }
@@ -1222,143 +1024,191 @@ class _PrivacyPopupDialogState extends State<PrivacyPopupDialog> {
   bool consent1 = true;
   bool consent2 = true;
 
+  /// Legal copy — reproduced verbatim from the previous dialog. Do not
+  /// reword this without sign-off; only its presentation changed.
+  static const String _policy =
+      "To access this service, you must be at least 18 years old. By "
+      "continuing, you agree that HappyWedz may temporarily store your "
+      "uploaded image only for the purpose of applying AI filters and "
+      "generating your virtual try-on experience. Your photos are never "
+      "shared, sold, or used for any purpose other than providing this "
+      "feature. Images are stored securely and automatically deleted within "
+      "a short period after processing, in line with our data retention "
+      "policy.";
+
+  bool get _canProceed => consent1 && consent2;
+
+  void _onConsent() {
+    Navigator.of(context).pop(); // close popup first
+    Navigator.push(
+      context,
+      AnimatedPageRoute(
+        page: const MakeupTryOnScreen123(),
+        style: PageTransitionStyle.slideRight,
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    final media = MediaQuery.of(context);
+
     return Dialog(
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-      backgroundColor: Colors.white,
-      child: Padding(
-        padding: const EdgeInsets.all(20),
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              // Title + Close button
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      backgroundColor: AppColors.surface,
+      clipBehavior: Clip.antiAlias,
+      insetPadding: const EdgeInsets.symmetric(
+        horizontal: AppSpacing.lg,
+        vertical: AppSpacing.xxl,
+      ),
+      shape: const RoundedRectangleBorder(borderRadius: AppRadii.rXl),
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          maxWidth: 440,
+          // Never taller than the viewport — the body scrolls instead.
+          maxHeight: media.size.height * 0.86,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            // ---- Header band ----
+            Container(
+              decoration: const BoxDecoration(
+                gradient: AppColors.brandGradientH,
+              ),
+              padding: const EdgeInsets.fromLTRB(
+                AppSpacing.xl,
+                AppSpacing.lg,
+                AppSpacing.sm,
+                AppSpacing.lg,
+              ),
+              child: Row(
                 children: [
-                  const Text(
-                    "Our Privacy",
-                    style: TextStyle(
-                      fontSize: 18,
-                      fontWeight: FontWeight.w700,
-                      color: Color(0xFFD81B60),
+                  Container(
+                    width: 40,
+                    height: 40,
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: 0.18),
+                      shape: BoxShape.circle,
+                      border: Border.all(
+                        color: Colors.white.withValues(alpha: 0.28),
+                      ),
+                    ),
+                    child: const Icon(
+                      Icons.shield_outlined,
+                      color: Colors.white,
+                      size: 20,
+                    ),
+                  ),
+                  const SizedBox(width: AppSpacing.md),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          'Our Privacy',
+                          style: AppText.sectionTitle.copyWith(
+                            color: AppColors.textOnPrimary,
+                          ),
+                        ),
+                        Text(
+                          'Before your try-on begins',
+                          style: AppText.caption.copyWith(
+                            color: Colors.white.withValues(alpha: 0.9),
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                   IconButton(
-                    icon: const Icon(Icons.close, color: Color(0xFFD81B60)),
+                    icon: const Icon(Icons.close_rounded, color: Colors.white),
+                    tooltip: 'Close',
                     onPressed: () => Navigator.of(context).pop(),
-                  )
+                  ),
                 ],
               ),
-              const SizedBox(height: 8),
+            ),
 
-              const Text(
-                "To access this service, you must be at least 18 years old. By continuing, you agree that HappyWedz may temporarily store your uploaded image only for the purpose of applying AI filters and generating your virtual try-on experience. Your photos are never shared, sold, or used for any purpose other than providing this feature. Images are stored securely and automatically deleted within a short period after processing, in line with our data retention policy.",
-                style: TextStyle(
-                  fontSize: 14,
-                  color: Colors.black87,
-                  height: 1.5,
+            // ---- Scrollable body ----
+            Flexible(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(
+                  AppSpacing.xl,
+                  AppSpacing.xl,
+                  AppSpacing.xl,
+                  AppSpacing.lg,
                 ),
-                textAlign: TextAlign.center,
-              ),
-
-              const SizedBox(height: 16),
-
-              _buildCheckbox(
-                value: consent1,
-                onChanged: (val) => setState(() => consent1 = val!),
-                text: "I agree to use my image for AI try-on filters.",
-              ),
-              const SizedBox(height: 8),
-              _buildCheckbox(
-                value: consent2,
-                onChanged: (val) => setState(() => consent2 = val!),
-                text: "I am 18+ and accept HappyWedz’s privacy terms.",
-              ),
-              const SizedBox(height: 20),
-
-              SizedBox(
-                width: double.infinity,
-                child: ElevatedButton(
-                  onPressed: (consent1 && consent2)
-                      ? () {
-                    Navigator.of(context).pop(); // close popup first
-                    Navigator.push(
-                      context,
-                      MaterialPageRoute(
-                        builder: (context) => const MakeupTryOnScreen123(),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      _policy,
+                      style: AppText.bodySm.copyWith(
+                        color: AppColors.textSecondary,
+                        height: 1.6,
                       ),
-                    );
-                  }
-                      : null,
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: const Color(0xFFD81B60),
-                    disabledBackgroundColor:
-                    const Color(0xFFD81B60).withOpacity(0.4),
-                    foregroundColor: Colors.white,
-                    padding: const EdgeInsets.symmetric(vertical: 12),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(8),
                     ),
-                    elevation: 0,
-                  ),
-                  child: const Text(
-                    "I Consent",
-                    style: TextStyle(fontWeight: FontWeight.w600, fontSize: 15),
-                  ),
+                    const SizedBox(height: AppSpacing.lg),
+
+                    StudioConsentTile(
+                      value: consent1,
+                      onChanged: (val) => setState(() => consent1 = val),
+                      text: "I agree to use my image for AI try-on filters.",
+                    ),
+                    const SizedBox(height: AppSpacing.sm),
+                    StudioConsentTile(
+                      value: consent2,
+                      onChanged: (val) => setState(() => consent2 = val),
+                      text:
+                          "I am 18+ and accept HappyWedz’s privacy terms.",
+                    ),
+                  ],
                 ),
-              )
-            ],
-          ),
+              ),
+            ),
+
+            // ---- Actions ----
+            Container(
+              decoration: const BoxDecoration(
+                color: AppColors.surface,
+                border: Border(top: BorderSide(color: AppColors.divider)),
+              ),
+              padding: const EdgeInsets.fromLTRB(
+                AppSpacing.xl,
+                AppSpacing.md,
+                AppSpacing.xl,
+                AppSpacing.lg,
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  PremiumButton(
+                    label: 'I Consent',
+                    icon: Icons.check_circle_outline_rounded,
+                    enabled: _canProceed,
+                    onPressed: _canProceed ? _onConsent : null,
+                  ),
+                  const SizedBox(height: AppSpacing.xs),
+                  PremiumButton.text(
+                    label: 'Not now',
+                    expanded: true,
+                    onPressed: () => Navigator.of(context).pop(),
+                  ),
+                ],
+              ),
+            ),
+          ],
         ),
       ),
     );
   }
-
-  Widget _buildCheckbox({
-    required bool value,
-    required Function(bool?) onChanged,
-    required String text,
-  }) {
-    return InkWell(
-      onTap: () => onChanged(!value),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Checkbox(
-            value: value,
-            onChanged: onChanged,
-            activeColor: const Color(0xFFD81B60),
-          ),
-          Expanded(
-            child: Text(
-              text,
-              style: const TextStyle(
-                color: Colors.black87,
-                fontSize: 13.5,
-                height: 1.4,
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
 }
 
 
 
-// Color Constants
-class AppColors {
-  static const Color primaryPink = Color(0xFFE91E63);
-  static const Color darkPink = Color(0xFFC2185B);
-  static const Color lightPink = Color(0xFFFCE4EC);
-  static const Color white = Color(0xFFFFFFFF);
-  static const Color textDark = Color(0xFF212121);
-  static const Color textLight = Color(0xFF757575);
-  static const Color backgroundColor = Color(0xFFF5F5F5);
-}
+// Colours now come from AppColors (lib/core/theme/app_colors.dart) — the
+// values are identical, they just live in one place now.
 
 
 //
@@ -1378,7 +1228,7 @@ class AppColors {
 // //               width: double.infinity,
 // //               decoration: BoxDecoration(
 // //                 gradient: LinearGradient(
-// //                   colors: [AppColors.primaryPink, AppColors.darkPink],
+// //                   colors: [AppColors.primary, AppColors.primaryDeep],
 // //                   begin: Alignment.topLeft,
 // //                   end: Alignment.bottomRight,
 // //                 ),
@@ -1424,7 +1274,7 @@ class AppColors {
 // //                         style: TextStyle(
 // //                           fontSize: 24,
 // //                           fontWeight: FontWeight.bold,
-// //                           color: AppColors.textDark,
+// //                           color: AppColors.textPrimary,
 // //                         ),
 // //                       ),
 // //                     ),
@@ -1435,7 +1285,7 @@ class AppColors {
 // //                         'Instantly try on makeup looks virtually before you order',
 // //                         style: TextStyle(
 // //                           fontSize: 14,
-// //                           color: AppColors.textLight,
+// //                           color: AppColors.textSecondary,
 // //                         ),
 // //                         textAlign: TextAlign.center,
 // //                       ),
@@ -1453,7 +1303,7 @@ class AppColors {
 // //                             borderRadius: BorderRadius.circular(20),
 // //                             boxShadow: [
 // //                               BoxShadow(
-// //                                 color: Colors.black.withOpacity(0.1),
+// //                                 color: Colors.black.withValues(alpha: 0.1),
 // //                                 blurRadius: 10,
 // //                                 offset: const Offset(0, 5),
 // //                               ),
@@ -1475,11 +1325,11 @@ class AppColors {
 // //                               vertical: 8,
 // //                             ),
 // //                             decoration: BoxDecoration(
-// //                               color: Colors.white.withOpacity(0.9),
+// //                               color: Colors.white.withValues(alpha: 0.9),
 // //                               borderRadius: BorderRadius.circular(20),
 // //                               boxShadow: [
 // //                                 BoxShadow(
-// //                                   color: Colors.black.withOpacity(0.1),
+// //                                   color: Colors.black.withValues(alpha: 0.1),
 // //                                   blurRadius: 8,
 // //                                 ),
 // //                               ],
@@ -1489,7 +1339,7 @@ class AppColors {
 // //                               style: TextStyle(
 // //                                 fontSize: 12,
 // //                                 fontWeight: FontWeight.w500,
-// //                                 color: AppColors.textDark,
+// //                                 color: AppColors.textPrimary,
 // //                               ),
 // //                             ),
 // //                           ),
@@ -1509,7 +1359,7 @@ class AppColors {
 // //                             child: ElevatedButton(
 // //                               onPressed: () {},
 // //                               style: ElevatedButton.styleFrom(
-// //                                 backgroundColor: AppColors.primaryPink,
+// //                                 backgroundColor: AppColors.primary,
 // //                                 shape: RoundedRectangleBorder(
 // //                                   borderRadius: BorderRadius.circular(25),
 // //                                 ),
@@ -1540,7 +1390,7 @@ class AppColors {
 // //                                 );
 // //                               },
 // //                               style: ElevatedButton.styleFrom(
-// //                                 backgroundColor: AppColors.primaryPink,
+// //                                 backgroundColor: AppColors.primary,
 // //                                 shape: RoundedRectangleBorder(
 // //                                   borderRadius: BorderRadius.circular(25),
 // //                                 ),
@@ -1587,7 +1437,7 @@ class AppColors {
 // //               width: double.infinity,
 // //               decoration: BoxDecoration(
 // //                 gradient: LinearGradient(
-// //                   colors: [AppColors.primaryPink, AppColors.darkPink],
+// //                   colors: [AppColors.primary, AppColors.primaryDeep],
 // //                   begin: Alignment.topLeft,
 // //                   end: Alignment.bottomRight,
 // //                 ),
@@ -1630,7 +1480,7 @@ class AppColors {
 // //                       style: TextStyle(
 // //                         fontSize: 24,
 // //                         fontWeight: FontWeight.bold,
-// //                         color: AppColors.textDark,
+// //                         color: AppColors.textPrimary,
 // //                       ),
 // //                     ),
 // //                     const SizedBox(height: 24),
@@ -1671,7 +1521,7 @@ class AppColors {
 // //                           );
 // //                         },
 // //                         style: ElevatedButton.styleFrom(
-// //                           backgroundColor: AppColors.primaryPink,
+// //                           backgroundColor: AppColors.primary,
 // //                           shape: RoundedRectangleBorder(
 // //                             borderRadius: BorderRadius.circular(25),
 // //                           ),
@@ -1708,7 +1558,7 @@ class AppColors {
 // //             borderRadius: BorderRadius.circular(10),
 // //             boxShadow: [
 // //               BoxShadow(
-// //                 color: Colors.black.withOpacity(0.1),
+// //                 color: Colors.black.withValues(alpha: 0.1),
 // //                 blurRadius: 5,
 // //                 offset: const Offset(0, 2),
 // //               ),
@@ -1728,7 +1578,7 @@ class AppColors {
 // //             text,
 // //             style: const TextStyle(
 // //               fontSize: 16,
-// //               color: AppColors.textDark,
+// //               color: AppColors.textPrimary,
 // //               fontWeight: FontWeight.w400,
 // //             ),
 // //           ),
@@ -1760,7 +1610,7 @@ class AppColors {
 // //               width: double.infinity,
 // //               decoration: BoxDecoration(
 // //                 gradient: LinearGradient(
-// //                   colors: [AppColors.primaryPink, AppColors.darkPink],
+// //                   colors: [AppColors.primary, AppColors.primaryDeep],
 // //                   begin: Alignment.topLeft,
 // //                   end: Alignment.bottomRight,
 // //                 ),
@@ -1805,12 +1655,12 @@ class AppColors {
 // //                         color: Colors.white,
 // //                         borderRadius: BorderRadius.circular(20),
 // //                         border: Border.all(
-// //                           color: AppColors.primaryPink.withOpacity(0.3),
+// //                           color: AppColors.primary.withValues(alpha: 0.3),
 // //                           width: 2,
 // //                         ),
 // //                         boxShadow: [
 // //                           BoxShadow(
-// //                             color: Colors.black.withOpacity(0.05),
+// //                             color: Colors.black.withValues(alpha: 0.05),
 // //                             blurRadius: 10,
 // //                             offset: const Offset(0, 5),
 // //                           ),
@@ -1831,14 +1681,14 @@ class AppColors {
 // //                             Icon(
 // //                               Icons.person_outline,
 // //                               size: 80,
-// //                               color: AppColors.primaryPink.withOpacity(0.3),
+// //                               color: AppColors.primary.withValues(alpha: 0.3),
 // //                             ),
 // //                             const SizedBox(height: 16),
 // //                             const Text(
 // //                               'Upload your photo',
 // //                               style: TextStyle(
 // //                                 fontSize: 16,
-// //                                 color: AppColors.textLight,
+// //                                 color: AppColors.textSecondary,
 // //                               ),
 // //                             ),
 // //                           ],
@@ -1860,7 +1710,7 @@ class AppColors {
 // //                           style: TextStyle(
 // //                             fontSize: 14,
 // //                             fontWeight: FontWeight.w500,
-// //                             color: AppColors.textDark,
+// //                             color: AppColors.textPrimary,
 // //                           ),
 // //                         ),
 // //                         const SizedBox(height: 12),
@@ -1885,7 +1735,7 @@ class AppColors {
 // //                   Container(
 // //                     padding: const EdgeInsets.all(24),
 // //                     decoration: BoxDecoration(
-// //                       color: AppColors.lightPink,
+// //                       color: AppColors.pinkSurface,
 // //                       borderRadius: const BorderRadius.only(
 // //                         topLeft: Radius.circular(30),
 // //                         topRight: Radius.circular(30),
@@ -1901,7 +1751,7 @@ class AppColors {
 // //                               });
 // //                             },
 // //                             style: ElevatedButton.styleFrom(
-// //                               backgroundColor: AppColors.primaryPink,
+// //                               backgroundColor: AppColors.primary,
 // //                               padding: const EdgeInsets.symmetric(vertical: 14),
 // //                               shape: RoundedRectangleBorder(
 // //                                 borderRadius: BorderRadius.circular(25),
@@ -1932,7 +1782,7 @@ class AppColors {
 // //                             style: OutlinedButton.styleFrom(
 // //                               padding: const EdgeInsets.symmetric(vertical: 14),
 // //                               side: const BorderSide(
-// //                                 color: AppColors.primaryPink,
+// //                                 color: AppColors.primary,
 // //                                 width: 2,
 // //                               ),
 // //                               shape: RoundedRectangleBorder(
@@ -1944,7 +1794,7 @@ class AppColors {
 // //                               style: TextStyle(
 // //                                 fontSize: 15,
 // //                                 fontWeight: FontWeight.w600,
-// //                                 color: AppColors.primaryPink,
+// //                                 color: AppColors.primary,
 // //                               ),
 // //                             ),
 // //                           ),
@@ -1956,7 +1806,7 @@ class AppColors {
 // //                             style: OutlinedButton.styleFrom(
 // //                               padding: const EdgeInsets.symmetric(vertical: 14),
 // //                               side: const BorderSide(
-// //                                 color: AppColors.primaryPink,
+// //                                 color: AppColors.primary,
 // //                                 width: 2,
 // //                               ),
 // //                               shape: RoundedRectangleBorder(
@@ -1968,7 +1818,7 @@ class AppColors {
 // //                               style: TextStyle(
 // //                                 fontSize: 13,
 // //                                 fontWeight: FontWeight.w600,
-// //                                 color: AppColors.primaryPink,
+// //                                 color: AppColors.primary,
 // //                               ),
 // //                             ),
 // //                           ),
@@ -1997,12 +1847,12 @@ class AppColors {
 // //               color: color,
 // //               shape: BoxShape.circle,
 // //               border: Border.all(
-// //                 color: AppColors.primaryPink.withOpacity(0.3),
+// //                 color: AppColors.primary.withValues(alpha: 0.3),
 // //                 width: 2,
 // //               ),
 // //               boxShadow: [
 // //                 BoxShadow(
-// //                   color: Colors.black.withOpacity(0.1),
+// //                   color: Colors.black.withValues(alpha: 0.1),
 // //                   blurRadius: 5,
 // //                   offset: const Offset(0, 2),
 // //                 ),
@@ -2014,7 +1864,7 @@ class AppColors {
 // //             label,
 // //             style: const TextStyle(
 // //               fontSize: 10,
-// //               color: AppColors.textLight,
+// //               color: AppColors.textSecondary,
 // //             ),
 // //           ),
 // //         ],
@@ -2038,7 +1888,7 @@ class AppColors {
 // //               width: double.infinity,
 // //               decoration: BoxDecoration(
 // //                 gradient: LinearGradient(
-// //                   colors: [AppColors.primaryPink, AppColors.darkPink],
+// //                   colors: [AppColors.primary, AppColors.primaryDeep],
 // //                   begin: Alignment.topLeft,
 // //                   end: Alignment.bottomRight,
 // //                 ),
@@ -2110,7 +1960,7 @@ class AppColors {
 // //         borderRadius: BorderRadius.circular(15),
 // //         boxShadow: [
 // //           BoxShadow(
-// //             color: Colors.black.withOpacity(0.08),
+// //             color: Colors.black.withValues(alpha: 0.08),
 // //             blurRadius: 8,
 // //             offset: const Offset(0, 4),
 // //           ),
@@ -2135,26 +1985,12 @@ class AppColors {
 class GradientBackground extends StatelessWidget {
   final Widget child;
 
-  const GradientBackground({
-    Key? key,
-    required this.child,
-  }) : super(key: key);
+  const GradientBackground({super.key, required this.child});
 
   @override
   Widget build(BuildContext context) {
     return Container(
-      decoration: const BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: [
-            Color(0xFFFF69B4),
-            Color(0xFFFFB6C1),
-            Colors.white,
-          ],
-          stops: [0.0, 0.3, 0.6],
-        ),
-      ),
+      decoration: const BoxDecoration(gradient: AppColors.headerGradient),
       child: child,
     );
   }
@@ -2171,284 +2007,167 @@ class MakeupTryOnScreen123 extends StatefulWidget {
 class _MakeupTryOnScreen123State extends State<MakeupTryOnScreen123> {
   final ImagePicker _picker = ImagePicker();
 
-  // 📸 Open Camera
-  Future<void> _pickFromCamera() async {
-    final XFile? photo = await _picker.pickImage(source: ImageSource.camera);
-    if (photo != null) {
+  /// True while the picker is open, so a double-tap can't push two routes.
+  bool _picking = false;
+
+  Future<void> _pick(ImageSource source) async {
+    if (_picking) return;
+    setState(() => _picking = true);
+    try {
+      final XFile? file = await _picker.pickImage(source: source);
+      if (file == null || !mounted) return;
       Navigator.push(
         context,
-        MaterialPageRoute(
-          builder: (context) => VisualDesignScreen(userImage: File(photo.path)),
+        AnimatedPageRoute(
+          page: VisualDesignScreen(userImage: File(file.path)),
+          style: PageTransitionStyle.slideRight,
         ),
       );
+    } catch (e) {
+      debugPrint('Image pick error: $e');
+      if (!mounted) return;
+      AppSnackbar.error(
+        context,
+        source == ImageSource.camera
+            ? "We couldn't open the camera. Please check permissions."
+            : "We couldn't open your gallery. Please check permissions.",
+      );
+    } finally {
+      if (mounted) setState(() => _picking = false);
     }
   }
+
+  // 📸 Open Camera
+  Future<void> _pickFromCamera() => _pick(ImageSource.camera);
 
   // 🖼️ Open Gallery
-  Future<void> _pickFromGallery() async {
-    final XFile? image = await _picker.pickImage(source: ImageSource.gallery);
-    if (image != null) {
-      Navigator.push(
-        context,
-        MaterialPageRoute(
-          builder: (context) => VisualDesignScreen(userImage: File(image.path)),
-        ),
-      );
-    }
-  }
+  Future<void> _pickFromGallery() => _pick(ImageSource.gallery);
+
+  /// Guidance copy. Static UI text, not API content.
+  static const List<(IconData, String)> _tips = [
+    (
+      Icons.wb_sunny_outlined,
+      'Shoot in soft, even light — avoid harsh shadows.',
+    ),
+    (
+      Icons.face_outlined,
+      'Face the camera straight on and fill the frame.',
+    ),
+    (
+      Icons.visibility_off_outlined,
+      'Remove glasses and pull hair away from your face.',
+    ),
+  ];
+
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      body: GradientBackground(
-        child: SafeArea(
-          child: Column(
-            children: [
-              SizedBox(height: 15,),
-                Row(
-                  children: [
-                    // IconButton(
-                    //   icon: const Icon(Icons.arrow_back, color: Colors.white),
-                    //   onPressed: () {},
-                    // ),
-                    const Expanded(
-                      child: Text(
-                        'Visual Design',
-                        style: TextStyle(
-                          color: Colors.white,
-                          fontSize: 18,
-                          fontWeight: FontWeight.w500,
+    return _StudioPageShell(
+      title: 'Visual Design',
+      eyebrow: 'MAKEUP TRY-ON',
+      heading: 'Add your photo',
+      subheading: 'We only need one clear, front-facing photo.',
+      bottomBar: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          PremiumButton(
+            label: 'Take a selfie',
+            icon: Icons.photo_camera_rounded,
+            isLoading: _picking,
+            onPressed: _pickFromCamera,
+          ),
+          const SizedBox(height: AppSpacing.sm),
+          PremiumButton.outlined(
+            label: 'Upload a photo',
+            icon: Icons.photo_library_outlined,
+            enabled: !_picking,
+            onPressed: _pickFromGallery,
+          ),
+        ],
+      ),
+      children: [
+        FadeSlideIn(
+          child: ClipRRect(
+            borderRadius: AppRadii.rXl,
+            child: AspectRatio(
+              aspectRatio: 1.02,
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  ColoredBox(
+                    color: AppColors.pinkSurface,
+                    child: Image.asset(
+                      'assets/rect.png',
+                      fit: BoxFit.cover,
+                      errorBuilder: (_, __, ___) => const Center(
+                        child: Icon(
+                          Icons.face_retouching_natural_rounded,
+                          size: 64,
+                          color: AppColors.textTertiary,
                         ),
-                        textAlign: TextAlign.center,
                       ),
                     ),
-                    // IconButton(
-                    //   icon: const Icon(Icons.info_outline, color: Colors.white),
-                    //   onPressed: () {},
-                    // ),
-                  ],
-                ),
-              Divider(),
-              // Header
-              // Container(
-              //   width: double.infinity,
-              //   decoration: BoxDecoration(
-              //     gradient: LinearGradient(
-              //       colors: [AppColors.primaryPink, AppColors.darkPink],
-              //       begin: Alignment.topLeft,
-              //       end: Alignment.bottomRight,
-              //     ),
-              //   ),
-              //   padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-              //   child: Row(
-              //     children: [
-              //       IconButton(
-              //         icon: const Icon(Icons.arrow_back, color: Colors.white),
-              //         onPressed: () {},
-              //       ),
-              //       const Expanded(
-              //         child: Text(
-              //           'Visual Design',
-              //           style: TextStyle(
-              //             color: Colors.white,
-              //             fontSize: 18,
-              //             fontWeight: FontWeight.w500,
-              //           ),
-              //           textAlign: TextAlign.center,
-              //         ),
-              //       ),
-              //       IconButton(
-              //         icon: const Icon(Icons.info_outline, color: Colors.white),
-              //         onPressed: () {},
-              //       ),
-              //     ],
-              //   ),
-              // ),
-
-              // Main Content
-              Expanded(
-                child: SingleChildScrollView(
-                  child: Column(
-                    children: [
-                      // const SizedBox(height: 16),
-
-                      // // Title Section
-                      // const Padding(
-                      //   padding: EdgeInsets.symmetric(horizontal: 24),
-                      //   child: Text(
-                      //     'Virtual Try - On',
-                      //     style: TextStyle(
-                      //       fontSize: 24,
-                      //       fontWeight: FontWeight.bold,
-                      //       color: AppColors.textDark,
-                      //     ),
-                      //   ),
-                      // ),
-                      // const SizedBox(height: 8),
-                      // const Padding(
-                      //   padding: EdgeInsets.symmetric(horizontal: 24),
-                      //   child: Text(
-                      //     'Instantly try on makeup looks virtually before you order',
-                      //     style: TextStyle(
-                      //       fontSize: 14,
-                      //       color: AppColors.textLight,
-                      //     ),
-                      //     textAlign: TextAlign.center,
-                      //   ),
-                      // ),
-                      // const SizedBox(height: 24),
-
-                      // Model Image with Try On Text
-                      Stack(
-                        alignment: Alignment.center,
-                        children: [
-                          Container(
-                            width: MediaQuery.of(context).size.width * 0.95,
-                            height: 400,
-                            decoration: BoxDecoration(
-                              borderRadius: BorderRadius.circular(20),
-                              boxShadow: [
-                                BoxShadow(
-                                  color: Colors.black.withOpacity(0.1),
-                                  blurRadius: 10,
-                                  offset: const Offset(0, 5),
-                                ),
-                              ],
-                            ),
-                            child: ClipRRect(
-                              borderRadius: BorderRadius.circular(20),
-                              child: Image.asset(
-                                'assets/rect.png',
-                                fit: BoxFit.cover,
-                              ),
-                            ),
-                          ),
-                          // Positioned(
-                          //   top: 20,
-                          //   child: Container(
-                          //     padding: const EdgeInsets.symmetric(
-                          //       horizontal: 16,
-                          //       vertical: 8,
-                          //     ),
-                          //     decoration: BoxDecoration(
-                          //       color: Colors.white.withOpacity(0.9),
-                          //       borderRadius: BorderRadius.circular(20),
-                          //       boxShadow: [
-                          //         BoxShadow(
-                          //           color: Colors.black.withOpacity(0.1),
-                          //           blurRadius: 8,
-                          //         ),
-                          //       ],
-                          //     ),
-                          //     child: const Text(
-                          //       'Instantly try on makeup',
-                          //       style: TextStyle(
-                          //         fontSize: 12,
-                          //         fontWeight: FontWeight.w500,
-                          //         color: AppColors.textDark,
-                          //       ),
-                          //     ),
-                          //   ),
-                          // ),
-                        ],
-                      ),
-                      const SizedBox(height: 24),
-                      // Title Section
-                      const Padding(
-                        padding: EdgeInsets.symmetric(horizontal: 24),
-                        child: Text(
-                          'Virtual Try - On',
-                          style: TextStyle(
-                            fontSize: 24,
-                            fontWeight: FontWeight.bold,
-                            color: AppColors.textDark,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(height: 8),
-                      const Padding(
-                        padding: EdgeInsets.symmetric(horizontal: 24),
-                        child: Text(
-                          'Instantly try on makeup looks virtually before you order',
-                          style: TextStyle(
-                            fontSize: 14,
-                            color: AppColors.textLight,
-                          ),
-                          textAlign: TextAlign.center,
-                        ),
-                      ),
-                      const SizedBox(height: 24),
-                      // Action Buttons
-                      Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 24),
-                        child: Column(
-                          children: [
-                            SizedBox(
-                              width: double.infinity,
-                              height: 50,
-                              child: ElevatedButton(
-                                onPressed: _pickFromCamera,
-                                style: ElevatedButton.styleFrom(
-                                  backgroundColor: AppColors.primaryPink,
-                                  shape: RoundedRectangleBorder(
-                                    borderRadius: BorderRadius.circular(25),
-                                  ),
-                                  elevation: 3,
-                                ),
-                                child: const Text(
-                                  'SELFIE MODE',
-                                  style: TextStyle(
-                                    fontSize: 16,
-                                    fontWeight: FontWeight.bold,
-                                    color: Colors.white,
-                                    letterSpacing: 1.2,
-                                  ),
-                                ),
-                              ),
-                            ),
-                            const SizedBox(height: 16),
-                            SizedBox(
-                              width: double.infinity,
-                              height: 50,
-                              child: ElevatedButton(
-                                // onPressed: () {
-                                //   Navigator.push(
-                                //     context,
-                                //     MaterialPageRoute(
-                                //       builder: (context) => const VisualDesignScreen(),
-                                //     ),
-                                //   );
-                                // },
-                                onPressed: _pickFromGallery,
-                                style: ElevatedButton.styleFrom(
-                                  backgroundColor: AppColors.primaryPink,
-                                  shape: RoundedRectangleBorder(
-                                    borderRadius: BorderRadius.circular(25),
-                                  ),
-                                  elevation: 3,
-                                ),
-                                child: const Text(
-                                  'UPLOAD PHOTO',
-                                  style: TextStyle(
-                                    fontSize: 16,
-                                    fontWeight: FontWeight.bold,
-                                    color: Colors.white,
-                                    letterSpacing: 1.2,
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(height: 24),
-                    ],
                   ),
-                ),
+                  const DecoratedBox(
+                    decoration: BoxDecoration(gradient: StudioTokens.cardScrim),
+                    child: SizedBox.expand(),
+                  ),
+                  const IgnorePointer(
+                    child: CustomPaint(
+                      painter: StudioFramePainter(
+                        inset: 16,
+                        tick: 24,
+                        opacity: 0.55,
+                      ),
+                      child: SizedBox.expand(),
+                    ),
+                  ),
+                  Positioned(
+                    left: AppSpacing.lg,
+                    right: AppSpacing.lg,
+                    bottom: AppSpacing.lg,
+                    child: Text(
+                      'Frame your face like this',
+                      textAlign: TextAlign.center,
+                      style: AppText.label.copyWith(
+                        color: StudioTokens.onCanvas,
+                      ),
+                    ),
+                  ),
+                ],
               ),
-            ],
+            ),
           ),
         ),
-      ),
+
+        const SizedBox(height: AppSpacing.xl),
+
+        FadeSlideIn.staggered(
+          index: 1,
+          child: AppCard.outlined(
+            padding: const EdgeInsets.all(AppSpacing.lg),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Row(
+                  children: [
+                    const Icon(
+                      Icons.tips_and_updates_outlined,
+                      size: 16,
+                      color: AppColors.primary,
+                    ),
+                    const SizedBox(width: AppSpacing.sm),
+                    Text('For the best result', style: AppText.cardTitle),
+                  ],
+                ),
+                const SizedBox(height: AppSpacing.sm),
+                for (final (icon, text) in _tips)
+                  StudioTipRow(icon: icon, title: text),
+              ],
+            ),
+          ),
+        ),
+      ],
     );
   }
 }
@@ -2563,7 +2282,7 @@ class _MakeupTryOnScreen123State extends State<MakeupTryOnScreen123> {
 //                 color: selected ? const Color(0xFFFDE8EF) : Colors.white,
 //                 borderRadius: BorderRadius.circular(12),
 //                 border: Border.all(color: selected ? Colors.pink : Colors.transparent, width: 2),
-//                 boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.03), blurRadius: 6)],
+//                 boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.03), blurRadius: 6)],
 //               ),
 //               child: Column(
 //                 mainAxisAlignment: MainAxisAlignment.center,
@@ -2610,7 +2329,7 @@ class _MakeupTryOnScreen123State extends State<MakeupTryOnScreen123> {
 //                       color: isSel ? const Color(0xFFFFF1F6) : Colors.white,
 //                       borderRadius: BorderRadius.circular(12),
 //                       border: Border.all(color: isSel ? Colors.pink : Colors.transparent, width: 2),
-//                       boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.03), blurRadius: 6)],
+//                       boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.03), blurRadius: 6)],
 //                     ),
 //                     child: Row(
 //                       children: [
@@ -2677,7 +2396,7 @@ class _MakeupTryOnScreen123State extends State<MakeupTryOnScreen123> {
 //                           color: selectedBrand.shades[i],
 //                           shape: BoxShape.circle,
 //                           border: Border.all(color: isSel ? Colors.pink : Colors.white, width: isSel ? 4 : 2),
-//                           boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.12), blurRadius: 6)],
+//                           boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.12), blurRadius: 6)],
 //                         ),
 //                       ),
 //                       const SizedBox(height: 8),
@@ -2838,7 +2557,7 @@ class _MakeupTryOnScreen123State extends State<MakeupTryOnScreen123> {
 //                   width: 36,
 //                   height: 36,
 //                   decoration: BoxDecoration(
-//                     color: Colors.white.withOpacity(0.8),
+//                     color: Colors.white.withValues(alpha: 0.8),
 //                     shape: BoxShape.circle,
 //                     boxShadow: [BoxShadow(color: Colors.black26, blurRadius: 6)],
 //                   ),
@@ -2924,7 +2643,7 @@ class _MakeupTryOnScreen123State extends State<MakeupTryOnScreen123> {
 //                   return Container(
 //                     width: 220,
 //                     padding: const EdgeInsets.all(10),
-//                     decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(12), boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.04), blurRadius: 6)]),
+//                     decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(12), boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.04), blurRadius: 6)]),
 //                     child: Row(
 //                       children: [
 //                         Container(width: 64, height: 64, decoration: BoxDecoration(color: shadeColor, borderRadius: BorderRadius.circular(8))),
@@ -3054,8 +2773,8 @@ class _MakeupTryOnScreen123State extends State<MakeupTryOnScreen123> {
 // //                   begin: Alignment.topCenter,
 // //                   end: Alignment.bottomCenter,
 // //                   colors: [
-// //                     Colors.black.withOpacity(0.3),
-// //                     Colors.black.withOpacity(0.6),
+// //                     Colors.black.withValues(alpha: 0.3),
+// //                     Colors.black.withValues(alpha: 0.6),
 // //                   ],
 // //                 ),
 // //               ),
@@ -3117,7 +2836,7 @@ class _MakeupTryOnScreen123State extends State<MakeupTryOnScreen123> {
 // //                                 vertical: 60, horizontal: 20),
 // //                             decoration: BoxDecoration(
 // //                               borderRadius: BorderRadius.circular(20),
-// //                               color: Colors.white.withOpacity(0.1),
+// //                               color: Colors.white.withValues(alpha: 0.1),
 // //                             ),
 // //                             child: Column(
 // //                               mainAxisSize: MainAxisSize.min,
@@ -3136,7 +2855,7 @@ class _MakeupTryOnScreen123State extends State<MakeupTryOnScreen123> {
 // //                                 Text(
 // //                                   'Instantly try on makeup looks and find your perfect shades.',
 // //                                   style: TextStyle(
-// //                                     color: Colors.white.withOpacity(0.9),
+// //                                     color: Colors.white.withValues(alpha: 0.9),
 // //                                     fontSize: 14,
 // //                                     fontWeight: FontWeight.w400,
 // //                                     height: 1.4,
@@ -3792,7 +3511,7 @@ class _MakeupTryOnScreen123State extends State<MakeupTryOnScreen123> {
 //                                   borderRadius: BorderRadius.circular(16),
 //                                   boxShadow: [
 //                                     BoxShadow(
-//                                       color: Colors.black.withOpacity(0.1),
+//                                       color: Colors.black.withValues(alpha: 0.1),
 //                                       blurRadius: 10,
 //                                       offset: const Offset(0, 4),
 //                                     ),
@@ -3826,7 +3545,7 @@ class _MakeupTryOnScreen123State extends State<MakeupTryOnScreen123> {
 //                                             end: Alignment.bottomCenter,
 //                                             colors: [
 //                                               Colors.transparent,
-//                                               Colors.black.withOpacity(0.5),
+//                                               Colors.black.withValues(alpha: 0.5),
 //                                             ],
 //                                           ),
 //                                         ),
@@ -3866,7 +3585,7 @@ class _MakeupTryOnScreen123State extends State<MakeupTryOnScreen123> {
 //                                   borderRadius: BorderRadius.circular(16),
 //                                   boxShadow: [
 //                                     BoxShadow(
-//                                       color: Colors.black.withOpacity(0.1),
+//                                       color: Colors.black.withValues(alpha: 0.1),
 //                                       blurRadius: 10,
 //                                       offset: const Offset(0, 4),
 //                                     ),
@@ -3896,7 +3615,7 @@ class _MakeupTryOnScreen123State extends State<MakeupTryOnScreen123> {
 //                                             end: Alignment.bottomCenter,
 //                                             colors: [
 //                                               Colors.transparent,
-//                                               Colors.black.withOpacity(0.5),
+//                                               Colors.black.withValues(alpha: 0.5),
 //                                             ],
 //                                           ),
 //                                         ),
@@ -3937,7 +3656,7 @@ class _MakeupTryOnScreen123State extends State<MakeupTryOnScreen123> {
 //                                   borderRadius: BorderRadius.circular(16),
 //                                   boxShadow: [
 //                                     BoxShadow(
-//                                       color: Colors.black.withOpacity(0.1),
+//                                       color: Colors.black.withValues(alpha: 0.1),
 //                                       blurRadius: 10,
 //                                       offset: const Offset(0, 4),
 //                                     ),
@@ -3967,7 +3686,7 @@ class _MakeupTryOnScreen123State extends State<MakeupTryOnScreen123> {
 //                                             end: Alignment.bottomCenter,
 //                                             colors: [
 //                                               Colors.transparent,
-//                                               Colors.black.withOpacity(0.5),
+//                                               Colors.black.withValues(alpha: 0.5),
 //                                             ],
 //                                           ),
 //                                         ),

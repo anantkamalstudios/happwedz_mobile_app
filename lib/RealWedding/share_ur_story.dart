@@ -4,6 +4,9 @@
 //
 // import 'package:dotted_border/dotted_border.dart';
 // import 'package:flutter/material.dart';
+
+import '../core/core.dart';
+import '../core/config/api_config.dart';
 // import 'package:image_picker/image_picker.dart';
 // import 'package:http/http.dart' as http;
 // import 'package:path/path.dart';
@@ -18,6 +21,7 @@ import 'dart:io';
 
 import 'package:dotted_border/dotted_border.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
 import 'package:http/http.dart' as http;
@@ -57,7 +61,7 @@ class Venue {
           .whereType<String>()
           .map((url) => url.startsWith("http")
           ? url
-          : "https://happywedzbackend.happywedz.com$url")
+          : "${ApiConfig.backendBaseUrl}$url")
           .toList();
     }
 
@@ -348,7 +352,7 @@ class Venue {
 //                         right: 0,
 //                         child: Container(
 //                           height: 3,
-//                           color: const Color(0xFFE91E63).withOpacity(0.4),
+//                           color: const Color(0xFFE91E63).withValues(alpha: 0.4),
 //                         ),
 //                       ),
 //
@@ -2060,7 +2064,7 @@ class _ShareWeddingStoryState extends State<ShareWeddingStory> {
             border: Border.all(color: Colors.pink.shade50),
             boxShadow: [
               BoxShadow(
-                color: Colors.black.withOpacity(0.03),
+                color: Colors.black.withValues(alpha: 0.03),
                 blurRadius: 20,
                 offset: const Offset(0, 10),
               )
@@ -2081,7 +2085,7 @@ class _ShareWeddingStoryState extends State<ShareWeddingStory> {
                   ),
                   boxShadow: [
                     BoxShadow(
-                      color: Colors.pink.withOpacity(0.12),
+                      color: Colors.pink.withValues(alpha: 0.12),
                       blurRadius: 10,
                       offset: const Offset(0, 6),
                     )
@@ -2177,7 +2181,7 @@ class _ShareWeddingStoryState extends State<ShareWeddingStory> {
                         boxShadow: [
                           if (isActive)
                             BoxShadow(
-                              color: Colors.pink.withOpacity(0.16),
+                              color: Colors.pink.withValues(alpha: 0.16),
                               blurRadius: 12,
                               offset: const Offset(0, 6),
                             ),
@@ -2251,12 +2255,12 @@ class _ShareWeddingStoryState extends State<ShareWeddingStory> {
       margin: const EdgeInsets.only(top: 12),
       padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
-        color: Colors.white.withOpacity(0.85),
+        color: Colors.white.withValues(alpha: 0.85),
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: Colors.white.withOpacity(0.6)),
+        border: Border.all(color: Colors.white.withValues(alpha: 0.6)),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withOpacity(0.03),
+            color: Colors.black.withValues(alpha: 0.03),
             blurRadius: 24,
             offset: const Offset(0, 12),
           )
@@ -2291,9 +2295,7 @@ class _ShareWeddingStoryState extends State<ShareWeddingStory> {
           _outlinedButton(
             label: "Save Draft",
             onPressed: () {
-              ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(content: Text("Draft saved locally")),
-              );
+              AppSnackbar.info(context, "Draft saved locally");
             },
           ),
 
@@ -2436,7 +2438,7 @@ class _ShareWeddingStoryState extends State<ShareWeddingStory> {
             const SizedBox(width: 12),
             Expanded(
               child: isLoadingCountries
-                  ? const Center(child: CircularProgressIndicator())
+                  ? const AppLoader()
                   : Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 const SizedBox(height: 6),
                 DropdownButtonFormField<String>(
@@ -2463,7 +2465,7 @@ class _ShareWeddingStoryState extends State<ShareWeddingStory> {
         Text("Culture", style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: Colors.pink.shade500)),
         const SizedBox(height: 8),
         isLoadingCultures
-            ? const Center(child: CircularProgressIndicator())
+            ? const AppLoader()
             : DropdownButtonFormField<String>(
           value: selectedCulture,
           items: cultures.map((c) => DropdownMenuItem(value: c, child: Text(c))).toList(),
@@ -2517,7 +2519,7 @@ class _ShareWeddingStoryState extends State<ShareWeddingStory> {
                 return ListTile(
                   leading: ClipRRect(
                     borderRadius: BorderRadius.circular(8),
-                    child: Image.network(v.image, width: 50, height: 50, fit: BoxFit.cover, errorBuilder: (_, __, ___) => const Icon(Icons.image_not_supported)),
+                    child: NetworkImageWidget(url: v.image, width: 50, height: 50, fit: BoxFit.cover),
                   ),
                   title: Text(v.name),
                   subtitle: Text(v.city),
@@ -2679,7 +2681,7 @@ class _ShareWeddingStoryState extends State<ShareWeddingStory> {
             eventVenueCtrl.clear();
             eventDescCtrl.clear();
           } else {
-            ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Please enter event name')));
+            AppSnackbar.info(context, 'Please enter event name');
           }
         },
         child: DottedBorder(
@@ -2751,7 +2753,7 @@ class _ShareWeddingStoryState extends State<ShareWeddingStory> {
           Row(children: [
             Expanded(
               child: vendorTypes.isEmpty
-                  ? const Center(child: CircularProgressIndicator())
+                  ? const AppLoader()
                   : DropdownButtonFormField<String>(
                 isExpanded: true,
                 decoration: InputDecoration(
@@ -3026,24 +3028,20 @@ class _ShareWeddingStoryState extends State<ShareWeddingStory> {
   // ----------------------------
 
   Future<void> _submitWeddingStory(BuildContext context) async {
-    print("🟢 Starting wedding story submission...");
-    final url = Uri.parse('https://happywedz.com/api/realwedding');
+    debugPrint("🟢 Starting wedding story submission...");
+    final url = Uri.parse('${ApiConfig.apiBase}/realwedding');
 
     final prefs = await SharedPreferences.getInstance();
     final token = prefs.getString('auth_token');
 
     if (token == null || token.isEmpty) {
-      print("❌ No token found!");
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Please login first')),
-      );
+      debugPrint("❌ No token found!");
+      AppSnackbar.info(context, 'Please login first');
       return;
     }
 
     if (titleCtrl.text.trim().isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Please enter wedding title')),
-      );
+      AppSnackbar.info(context, 'Please enter wedding title');
       return;
     }
 
@@ -3099,60 +3097,52 @@ class _ShareWeddingStoryState extends State<ShareWeddingStory> {
         'featured': isFeatured ? 'true' : 'false',
       });
 
-      print("📝 FIELDS SENT:");
-      request.fields.forEach((k, v) => print("   ➤ $k: $v"));
+      debugPrint("📝 FIELDS SENT:");
+      request.fields.forEach((k, v) => debugPrint("   ➤ $k: $v"));
 
       // Files
       if (_coverPhotos.isNotEmpty) {
         final file = _coverPhotos.first;
         request.files.add(await http.MultipartFile.fromPath('coverPhoto', file.path));
-        print("📌 coverPhoto: ${file.path}");
+        debugPrint("📌 coverPhoto: ${file.path}");
       }
 
       for (var file in _highlightPhotos) {
         request.files.add(await http.MultipartFile.fromPath('highlightPhotos', file.path));
-        print("✨ highlightPhotos: ${file.path}");
+        debugPrint("✨ highlightPhotos: ${file.path}");
       }
 
       for (var file in _weddingPhotos) {
         request.files.add(await http.MultipartFile.fromPath('allPhotos', file.path));
-        print("📷 allPhotos: ${file.path}");
+        debugPrint("📷 allPhotos: ${file.path}");
       }
 
       // Send
-      print("🚀 Sending request...");
+      debugPrint("🚀 Sending request...");
       setState(() => isSubmitting = true);
 
       final streamedResponse = await request.send();
       final status = streamedResponse.statusCode;
       final respStr = await streamedResponse.stream.bytesToString();
 
-      print("📡 STATUS: $status");
-      print("📨 RESPONSE: $respStr");
+      debugPrint("📡 STATUS: $status");
+      debugPrint("📨 RESPONSE: $respStr");
 
       if (status == 200 || status == 201) {
-        print("✅ Wedding story submitted successfully!");
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Wedding story submitted successfully!')),
-        );
+        debugPrint("✅ Wedding story submitted successfully!");
+        AppSnackbar.info(context, 'Wedding story submitted successfully!');
         return;
       } else if (status == 401) {
-        print("❌ Unauthorized token!");
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Session expired. Please login again')),
-        );
+        debugPrint("❌ Unauthorized token!");
+        AppSnackbar.info(context, 'Session expired. Please login again');
         return;
       } else {
-        print("❌ Failed: $status");
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text("Failed to submit ($status): $respStr")),
-        );
+        debugPrint("❌ Failed: $status");
+        AppSnackbar.info(context, "Failed to submit ($status): $respStr");
       }
     } catch (e, st) {
-      print("🔥 ERROR: $e\n$st");
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Error: $e')),
-      );
+      debugPrint("🔥 ERROR: $e\n$st");
+      AppSnackbar.info(context, 'Error: $e');
     } finally {
       setState(() => isSubmitting = false);
     }
@@ -3185,7 +3175,7 @@ class _ShareWeddingStoryState extends State<ShareWeddingStory> {
   }
 
   Future<List<String>> fetchVendorTypes() async {
-    final url = Uri.parse('https://happywedz.com/api/vendor-types/with-subcategories/all');
+    final url = Uri.parse('${ApiConfig.apiBase}/vendor-types/with-subcategories/all');
     final response = await http.get(url);
 
     if (response.statusCode == 200) {
@@ -3240,14 +3230,14 @@ class _ShareWeddingStoryState extends State<ShareWeddingStory> {
         });
       }
     } catch (e) {
-      print("Country API Error: $e");
+      debugPrint("Country API Error: $e");
       setState(() => isLoadingCountries = false);
     }
   }
 
   Future<void> loadAllVenues() async {
     try {
-      final url = Uri.parse("https://happywedz.com/api/vendor-services?vendorType=Venues");
+      final url = Uri.parse("${ApiConfig.apiBase}/vendor-services?vendorType=Venues");
       final response = await http.get(url);
 
       if (response.statusCode == 200) {
@@ -3258,7 +3248,7 @@ class _ShareWeddingStoryState extends State<ShareWeddingStory> {
         setState(() {});
       }
     } catch (e) {
-      print("Error loading all venues $e");
+      debugPrint("Error loading all venues $e");
     }
   }
 
@@ -3266,11 +3256,13 @@ class _ShareWeddingStoryState extends State<ShareWeddingStory> {
     setState(() => isLoadingCultures = true);
 
     try {
-      final url = Uri.parse("https://happywedz.com/api/real-wedding-culture/public");
+      final url = Uri.parse("${ApiConfig.apiBase}/real-wedding-culture/public");
       final response = await http.get(url, headers: {"Accept": "application/json"});
 
-      print("👉 Culture API Status: ${response.statusCode}");
-      print("👉 Culture API Body: ${response.body}");
+      debugPrint("👉 Culture API Status: ${response.statusCode}");
+      // AUDIT FIX (security): response bodies carry user data and are readable
+      // via `adb logcat` in a release build — debug only.
+      if (kDebugMode) debugPrint("👉 Culture API Body: ${response.body}");
 
       if (response.statusCode == 200) {
         final decoded = json.decode(response.body);
@@ -3285,7 +3277,7 @@ class _ShareWeddingStoryState extends State<ShareWeddingStory> {
         throw Exception("Invalid status");
       }
     } catch (e) {
-      print("❌ Culture API error: $e");
+      debugPrint("❌ Culture API error: $e");
       setState(() => isLoadingCultures = false);
     }
   }
@@ -3330,7 +3322,7 @@ class _ShareWeddingStoryState extends State<ShareWeddingStory> {
 
     // 2️⃣ API suggestions (optional)
     try {
-      final url = Uri.parse("https://happywedz.com/api/vendor-services?search=$query&vendorType=Venues");
+      final url = Uri.parse("${ApiConfig.apiBase}/vendor-services?search=$query&vendorType=Venues");
 
       final response = await http.get(url);
 
@@ -3356,7 +3348,7 @@ class _ShareWeddingStoryState extends State<ShareWeddingStory> {
         setState(() => venueSuggestions = combined);
       }
     } catch (e) {
-      print("Venue search error: $e");
+      debugPrint("Venue search error: $e");
     }
   }
 }

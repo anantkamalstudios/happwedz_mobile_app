@@ -1,6 +1,10 @@
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart' show kDebugMode;
+
+import 'core/config/api_config.dart';
+import 'core/core.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
@@ -449,9 +453,17 @@ class _WriteReviewScreenState extends State<WriteReviewScreen> {
       body: SafeArea(
         child: Padding(
           padding: const EdgeInsets.all(24.0),
+          // Content scrolls, the action row stays pinned. The previous
+          // Spacer() overflowed as soon as the keyboard opened.
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              Expanded(
+                child: SingleChildScrollView(
+                  physics: const BouncingScrollPhysics(),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
               const Center(
                 child: Text("Write a Review",
                     style:
@@ -507,7 +519,11 @@ class _WriteReviewScreenState extends State<WriteReviewScreen> {
                       height: 80, width: 80, fit: BoxFit.cover))
                       .toList(),
                 ),
-              const Spacer(),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
@@ -578,10 +594,18 @@ class _WriteReviewScreenState extends State<WriteReviewScreen> {
               style: const TextStyle(color: Colors.white, fontSize: 13)),
         ),
         const SizedBox(height: 6),
-        Text(label,
-            style: TextStyle(
-                fontSize: 13,
-                color: isActive ? Colors.black : Colors.grey.shade600)),
+        // Bounded so three labels + two dividers never exceed the row.
+        SizedBox(
+          width: 76,
+          child: Text(label,
+              textAlign: TextAlign.center,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                  fontSize: 11.5,
+                  height: 1.2,
+                  color: isActive ? Colors.black : Colors.grey.shade600)),
+        ),
       ],
     );
   }
@@ -611,9 +635,17 @@ class _AdditionalDetailsScreenState extends State<AdditionalDetailsScreen> {
       body: SafeArea(
         child: Padding(
           padding: const EdgeInsets.all(24.0),
+          // Content scrolls, the action row stays pinned. The previous
+          // Spacer() overflowed as soon as the keyboard opened.
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              Expanded(
+                child: SingleChildScrollView(
+                  physics: const BouncingScrollPhysics(),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
               const Center(
                 child: Text("Write a Review",
                     style:
@@ -635,7 +667,11 @@ class _AdditionalDetailsScreenState extends State<AdditionalDetailsScreen> {
                   ),
                 ],
               ),
-              const Spacer(),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
@@ -720,34 +756,38 @@ class _AdditionalDetailsScreenState extends State<AdditionalDetailsScreen> {
               style: const TextStyle(color: Colors.white, fontSize: 13)),
         ),
         const SizedBox(height: 6),
-        Text(label,
-            style: TextStyle(
-                fontSize: 13,
-                color: isActive ? Colors.black : Colors.grey.shade600)),
+        // Bounded so three labels + two dividers never exceed the row.
+        SizedBox(
+          width: 76,
+          child: Text(label,
+              textAlign: TextAlign.center,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                  fontSize: 11.5,
+                  height: 1.2,
+                  color: isActive ? Colors.black : Colors.grey.shade600)),
+        ),
       ],
     );
   }
 
   Future<void> _submitReview() async {
-    print("📤 Submit Review Pressed");
+    debugPrint("📤 Submit Review Pressed");
 
     widget.reviewData.guestCount = _guestController.text.trim();
     widget.reviewData.amountSpent = _amountController.text.trim();
 
     final vendorId = widget.vendorId.trim();
     if (vendorId.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text("Vendor ID missing!")),
-      );
+      AppSnackbar.error(context, "We couldn't identify this vendor. Please go back and try again.");
       return;
     }
 
     final prefs = await SharedPreferences.getInstance();
     final authToken = prefs.getString('auth_token');
     if (authToken == null || authToken.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text("User not logged in!")),
-      );
+      AppSnackbar.info(context, 'Please sign in to post a review.');
       return;
     }
 
@@ -773,9 +813,9 @@ class _AdditionalDetailsScreenState extends State<AdditionalDetailsScreen> {
     }
 
 
-    final url = Uri.parse('https://happywedz.com/api/reviews/$vendorId');
+    final url = Uri.parse('${ApiConfig.baseUrl}/api/reviews/$vendorId');
 
-    print("📤 Body: $body");
+    debugPrint("📤 Body: $body");
 
     try {
       final res = await http.post(url,
@@ -785,24 +825,35 @@ class _AdditionalDetailsScreenState extends State<AdditionalDetailsScreen> {
           },
           body: jsonEncode(body));
 
-      print("📥 Response: ${res.statusCode} ${res.body}");
+      // AUDIT FIX (security): response bodies carry user data and are readable
+      // via `adb logcat` in a release build — debug only.
+      if (kDebugMode) debugPrint("📥 Response: ${res.statusCode} ${res.body}");
+      if (!mounted) return;
+
       if (res.statusCode == 200 || res.statusCode == 201) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-              content: Text("🎉 Review Submitted Successfully!"),
-              backgroundColor: Colors.green),
+        await SuccessPopup.show(
+          context,
+          title: 'Review submitted',
+          message: 'Thank you for sharing your experience.',
         );
+        if (!mounted) return;
         Navigator.popUntil(context, (r) => r.isFirst);
       } else {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-              content: Text("❌ Failed: ${res.statusCode}"),
-              backgroundColor: Colors.red),
+        await ErrorPopup.show(
+          context,
+          title: "Couldn't submit review",
+          message:
+              'Something went wrong while posting your review. Please try again.',
+          onRetry: _submitReview,
         );
       }
     } catch (e) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text("❌ Error: $e"), backgroundColor: Colors.red),
+      if (!mounted) return;
+      await ErrorPopup.show(
+        context,
+        title: AppErrorMessage.titleFor(e),
+        message: AppErrorMessage.bodyFor(e),
+        onRetry: _submitReview,
       );
     }
   }

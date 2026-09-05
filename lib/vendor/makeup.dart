@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../core/core.dart';
+
 // class MakeupScreen extends StatelessWidget {
 //   const MakeupScreen({Key? key}) : super(key: key);
 //
@@ -80,7 +82,7 @@ import 'package:flutter/material.dart';
 //       child: Container(
 //         padding: const EdgeInsets.symmetric(horizontal: 16.0),
 //         decoration: BoxDecoration(
-//           color: Colors.white.withOpacity(0.9),
+//           color: Colors.white.withValues(alpha: 0.9),
 //           borderRadius: BorderRadius.circular(25),
 //         ),
 //         child: const TextField(
@@ -102,7 +104,7 @@ import 'package:flutter/material.dart';
 //         borderRadius: BorderRadius.circular(12),
 //         boxShadow: [
 //           BoxShadow(
-//             color: Colors.black.withOpacity(0.1),
+//             color: Colors.black.withValues(alpha: 0.1),
 //             blurRadius: 8,
 //             offset: const Offset(0, 2),
 //           ),
@@ -272,8 +274,8 @@ import 'package:flutter/material.dart';
 
 
 import 'dart:convert';
-import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
+import 'package:happy_wedz/core/config/api_config.dart';
 
 class MakeupScreen extends StatefulWidget {
   const MakeupScreen({Key? key}) : super(key: key);
@@ -296,7 +298,7 @@ class _MakeupScreenState extends State<MakeupScreen> {
     try {
       final response = await http.get(
         Uri.parse(
-            'https://happywedz.com/api/vendor-services?subCategory=bridal%20makeup'),
+            '${ApiConfig.apiBase}/vendor-services?subCategory=bridal%20makeup'),
       );
 
       if (response.statusCode == 200) {
@@ -341,7 +343,7 @@ class _MakeupScreenState extends State<MakeupScreen> {
               _buildSearchBar(),
               Expanded(
                 child: isLoading
-                    ? const Center(child: CircularProgressIndicator())
+                    ? const AppLoader()
                     : SingleChildScrollView(
                   padding: const EdgeInsets.all(16.0),
                   child: Column(
@@ -394,7 +396,7 @@ class _MakeupScreenState extends State<MakeupScreen> {
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 16.0),
         decoration: BoxDecoration(
-          color: Colors.white.withOpacity(0.9),
+          color: Colors.white.withValues(alpha: 0.9),
           borderRadius: BorderRadius.circular(25),
         ),
         child: const TextField(
@@ -420,9 +422,9 @@ class _MakeupScreenState extends State<MakeupScreen> {
         vendor['media']['gallery'].isNotEmpty) {
       final gallery = vendor['media']['gallery'];
       if (gallery[0] is Map && gallery[0]['id'] != null) {
-        imageUrl = 'https://happywedz.com/uploads/${gallery[0]['id']}';
+        imageUrl = '${ApiConfig.baseUrl}/uploads/${gallery[0]['id']}';
       } else if (gallery[0] is String) {
-        imageUrl = 'https://happywedz.com${gallery[0]}';
+        imageUrl = '${ApiConfig.baseUrl}${gallery[0]}';
       }
     } else {
       imageUrl =
@@ -444,7 +446,7 @@ class _MakeupScreenState extends State<MakeupScreen> {
           borderRadius: BorderRadius.circular(12),
           boxShadow: [
             BoxShadow(
-              color: Colors.black.withOpacity(0.1),
+              color: Colors.black.withValues(alpha: 0.1),
               blurRadius: 8,
               offset: const Offset(0, 2),
             ),
@@ -661,9 +663,9 @@ class BridalVendor {
         (json['media']['gallery'] as List).isNotEmpty) {
       for (var img in json['media']['gallery']) {
         if (img is Map && img['id'] != null) {
-          imagesList.add('https://happywedz.com/uploads/${img['id']}');
+          imagesList.add('${ApiConfig.baseUrl}/uploads/${img['id']}');
         } else if (img is String) {
-          imagesList.add('https://happywedz.com$img');
+          imagesList.add('${ApiConfig.baseUrl}$img');
         }
       }
     }
@@ -732,12 +734,7 @@ class _BridalDetailsScreenState extends State<BridalDetailsScreen> {
                     },
                     itemCount: vendor.images.length,
                     itemBuilder: (context, index) {
-                      return Image.network(
-                        vendor.images[index],
-                        fit: BoxFit.cover,
-                        errorBuilder: (context, error, stackTrace) =>
-                            Center(child: Icon(Icons.photo_camera, size: 50, color: Colors.white54)),
-                      );
+                      return NetworkImageWidget(url: vendor.images[index], fit: BoxFit.cover);
                     },
                   ),
                   Positioned(

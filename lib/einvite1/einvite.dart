@@ -2,11 +2,13 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
+
+import '../core/core.dart';
+import 'package:happy_wedz/core/config/api_config.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_colorpicker/flutter_colorpicker.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_fonts/google_fonts.dart';
-import 'package:happy_wedz/einvite1/CustomizeCard.dart';
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
@@ -14,14 +16,9 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
-import 'ViewAllScreen.dart';
 
-import 'dart:ui' as ui;
 import 'dart:typed_data';
-import 'dart:io';
 
-import 'package:flutter/material.dart';
-import 'package:path_provider/path_provider.dart';
 
 
 
@@ -484,7 +481,7 @@ import 'package:path_provider/path_provider.dart';
 //                 color: Colors.white,
 //                 boxShadow: [
 //                   BoxShadow(
-//                     color: Colors.black.withOpacity(0.1),
+//                     color: Colors.black.withValues(alpha: 0.1),
 //                     blurRadius: 6,
 //                     offset: const Offset(0, 3),
 //                   ),
@@ -549,7 +546,6 @@ import 'package:path_provider/path_provider.dart';
 
 
 
-import 'package:flutter/material.dart';
 
 // Rich_EInvitation_UI.dart
 // A single-file Flutter screen that implements a rich & professional UI
@@ -705,7 +701,7 @@ import 'package:flutter/material.dart';
 //                     gradient: LinearGradient(
 //                       begin: Alignment.topCenter,
 //                       end: Alignment.bottomCenter,
-//                       colors: [Colors.transparent, Colors.black45.withOpacity(0.6)],
+//                       colors: [Colors.transparent, Colors.black45.withValues(alpha: 0.6)],
 //                     ),
 //                   ),
 //                 ),
@@ -858,20 +854,20 @@ final List<Map<String, String>> weddingWebsiteTemplates = [
     "title": "Royal Theme",
     "subtitle": "Elegant gold and white wedding theme.",
     "image": "assets/index1.png",
-      "url": "https://happywedz.com/wedding-form/royal",
+      "url": "${ApiConfig.baseUrl}/wedding-form/royal",
   },
   {
     "title": "Floral Theme",
     "subtitle": "Soft romantic floral design.",
     "image": "assets/floral2.png",
-  "url": "https://happywedz.com/wedding-form/floral",
+  "url": "${ApiConfig.baseUrl}/wedding-form/floral",
 
   },
   {
     "title": "Modern Theme",
     "subtitle": "Modern and sleek design.",
     "image": "assets/mordern3.png",
-  "url": "https://happywedz.com/wedding-form/modern",
+  "url": "${ApiConfig.baseUrl}/wedding-form/modern",
 
   },
 ];
@@ -896,8 +892,7 @@ class WeddingWebsiteCard extends StatelessWidget {
             await launchUrl(uri, mode: LaunchMode.platformDefault);
           }
         } catch (e) {
-          ScaffoldMessenger.of(context)
-              .showSnackBar(SnackBar(content: Text("Unable to open browser")));
+          AppSnackbar.info(context, "Unable to open browser");
         }
       },
       child: SizedBox(
@@ -956,7 +951,7 @@ class WeddingWebsiteCard extends StatelessWidget {
                 child: Container(
                   padding: EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                   decoration: BoxDecoration(
-                    color: Colors.white.withOpacity(0.9),
+                    color: Colors.white.withValues(alpha: 0.9),
                     borderRadius: BorderRadius.circular(8),
                   ),
                   child: Text(
@@ -1008,7 +1003,7 @@ class EInviteCard {
 
 
 final einviteProvider = FutureProvider<List<EInviteCard>>((ref) async {
-  final url = Uri.parse('https://happywedz.com/api/einvites/cards');
+  final url = Uri.parse('${ApiConfig.apiBase}/einvites/cards');
   final res = await http.get(url);
 
   if (res.statusCode != 200) {
@@ -1149,7 +1144,7 @@ class TemplateListByTypeScreen extends ConsumerWidget {
         ],
       ),
       body: asyncCards.when(
-        loading: () => const Center(child: CircularProgressIndicator()),
+        loading: () => const AppLoader(),
         error: (e, _) => Center(child: Text("Error: $e")),
         data: (cards) {
           final filtered = cards.where((c) => c.cardType == cardType).toList();
@@ -1212,14 +1207,7 @@ class EInviteTemplateCard extends StatelessWidget {
         child: Column(
           children: [
             Expanded(
-              child: Image.network(
-                item.thumbnailUrl,
-                fit: BoxFit.cover,
-                errorBuilder: (_, __, ___) => Container(
-                  color: Colors.grey.shade300,
-                  child: const Icon(Icons.image_not_supported),
-                ),
-              ),
+              child: NetworkImageWidget(url: item.thumbnailUrl, fit: BoxFit.cover),
             ),
 
             Padding(
@@ -1372,8 +1360,7 @@ class _EditorScreenState extends State<EditorScreen> {
 
     await prefs.setString("draft_${widget.card.id}", jsonData);
 
-    ScaffoldMessenger.of(context)
-        .showSnackBar(SnackBar(content: Text("Draft Saved")));
+    AppSnackbar.info(context, "Draft Saved");
   }
 
   void deleteField(Map field) {
@@ -1405,8 +1392,7 @@ class _EditorScreenState extends State<EditorScreen> {
   }
 
   void _requireSelection() {
-    ScaffoldMessenger.of(context)
-        .showSnackBar(SnackBar(content: Text("Select text first")));
+    AppSnackbar.info(context, "Select text first");
   }
 
   @override
@@ -1432,10 +1418,7 @@ class _EditorScreenState extends State<EditorScreen> {
                     child: Stack(
                       children: [
                         Positioned.fill(
-                          child: Image.network(
-                            widget.card.backgroundUrl,
-                            fit: BoxFit.cover,
-                          ),
+                          child: NetworkImageWidget(url: widget.card.backgroundUrl, fit: BoxFit.cover),
                         ),
 
                         ...fields.map((field) {
@@ -1916,12 +1899,7 @@ class _DraftListScreenState extends State<DraftListScreen> {
           return Card(
             margin: EdgeInsets.all(10),
             child: ListTile(
-              leading: Image.network(
-                d["thumbnail"],
-                width: 60,
-                height: 60,
-                fit: BoxFit.cover,
-              ),
+              leading: NetworkImageWidget(url: d["thumbnail"], width: 60, height: 60, fit: BoxFit.cover),
 
               title: Text(d["name"]),
               subtitle: Text("Tap to edit draft"),
@@ -1954,15 +1932,17 @@ class _DraftListScreenState extends State<DraftListScreen> {
                       final file = File(d["imagePath"]);
 
                       if (!file.existsSync()) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(content: Text("Image not found")),
-                        );
+                        AppSnackbar.info(context, "Image not found");
                         return;
                       }
 
-                      Share.shareXFiles(
-                        [XFile(file.path)],
-                        text: "My Invitation Card",
+                      // AUDIT FIX (deprecation): `Share.shareXFiles` is
+                      // deprecated in share_plus 12.
+                      SharePlus.instance.share(
+                        ShareParams(
+                          files: [XFile(file.path)],
+                          text: "My Invitation Card",
+                        ),
                       );
                     },
                   ),
@@ -1999,7 +1979,7 @@ class DraftEditorScreen extends StatelessWidget {
     return FutureBuilder(
       future: loadOriginalCard(templateId),
       builder: (context, snapshot) {
-        if (!snapshot.hasData) return Scaffold(body: Center(child: CircularProgressIndicator()));
+        if (!snapshot.hasData) return Scaffold(body: const AppLoader());
 
         final card = snapshot.data as EInviteCard;
 
@@ -2012,7 +1992,7 @@ class DraftEditorScreen extends StatelessWidget {
   }
 
   Future<EInviteCard> loadOriginalCard(String id) async {
-    final url = Uri.parse("https://happywedz.com/api/einvites/cards/$id");
+    final url = Uri.parse("${ApiConfig.apiBase}/einvites/cards/$id");
     final res = await http.get(url);
     final body = jsonDecode(res.body)["data"];
     return EInviteCard.fromJson(body);
@@ -2067,9 +2047,15 @@ class FinalPreviewScreen extends StatelessWidget {
                   mainAxisAlignment: MainAxisAlignment.spaceAround,
                   children: [
                     _actionButton(Icons.share, "Share", () {
-                      Share.shareXFiles(
-                        [XFile.fromData(cardBytes, mimeType: "image/png")],
-                        text: "Here is my invitation card!",
+                      // AUDIT FIX (deprecation): `Share.shareXFiles` is
+                      // deprecated in share_plus 12.
+                      SharePlus.instance.share(
+                        ShareParams(
+                          files: [
+                            XFile.fromData(cardBytes, mimeType: "image/png"),
+                          ],
+                          text: "Here is my invitation card!",
+                        ),
                       );
                     }),
 
@@ -2078,9 +2064,7 @@ class FinalPreviewScreen extends StatelessWidget {
                       final file = File("${dir.path}/invite_${cardId}.png");
                       await file.writeAsBytes(cardBytes);
 
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(content: Text("Saved Successfully")),
-                      );
+                      AppSnackbar.info(context, "Saved Successfully");
                     }),
                   ],
                 ),

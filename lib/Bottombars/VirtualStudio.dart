@@ -2,6 +2,10 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart' show kDebugMode;
+
+import 'package:happy_wedz/core/config/api_config.dart';
+import '../core/core.dart';
 // import 'package:image_gallery_saver/image_gallery_saver.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:http/http.dart' as http;
@@ -214,7 +218,7 @@ import 'package:http/http.dart' as http;
 //
 //           if (isLoading)
 //             Container(
-//               color: Colors.black.withOpacity(0.4),
+//               color: Colors.black.withValues(alpha: 0.4),
 //               child: const Center(
 //                 child: CircularProgressIndicator(),
 //               ),
@@ -228,31 +232,12 @@ import 'package:http/http.dart' as http;
 
 
 
-import 'package:flutter/material.dart';
-import 'package:http/http.dart' as http;
-import 'package:image_picker/image_picker.dart';
-import 'dart:convert';
-import 'dart:io';
 import 'dart:typed_data';
 
 
-import 'package:flutter/material.dart';
-import 'package:http/http.dart' as http;
-import 'package:image_picker/image_picker.dart';
-import 'dart:convert';
-import 'dart:io';
-import 'dart:typed_data';
 
 
-import 'package:flutter/material.dart';
-import 'package:http/http.dart' as http;
-import 'package:image_picker/image_picker.dart';
-import 'package:path_provider/path_provider.dart';
-import 'dart:convert';
-import 'dart:io';
-import 'dart:typed_data';
 
-import 'package:share_plus/share_plus.dart';
 
 class MakeupTryOnScreen extends StatefulWidget {
   @override
@@ -260,7 +245,7 @@ class MakeupTryOnScreen extends StatefulWidget {
 }
 
 class _MakeupTryOnScreenState extends State<MakeupTryOnScreen> {
-  final String baseUrl = 'https://www.happywedz.com/ai/api';
+  final String baseUrl = '${ApiConfig.baseUrl}/ai/api';
   final ImagePicker _picker = ImagePicker();
 
   File? _selectedImage;
@@ -937,9 +922,9 @@ class _MakeupTryOnScreenState extends State<MakeupTryOnScreen> {
         setState(() {
           _uploadedImageId = data['id'].toString();
         });
-        print(_uploadedImageId);
-        print(responseData);
-        print(response);
+        debugPrint(_uploadedImageId);
+        debugPrint(responseData);
+        debugPrint('${response}');
         _showSnackBar('Image uploaded successfully!', Colors.green);
       } else {
         _showSnackBar('Failed to upload image', Colors.red);
@@ -957,11 +942,13 @@ class _MakeupTryOnScreenState extends State<MakeupTryOnScreen> {
     try {
       final url =
           '$baseUrl/products/filter_products?category=$_selectedCategory&detailed_category=$_selectedDetailedCategory';
-      print('Loading products from: $url');
+      debugPrint('Loading products from: $url');
 
       final response = await http.get(Uri.parse(url));
-      print('Products response status: ${response.statusCode}');
-      print('Products response body: ${response.body}');
+      debugPrint('Products response status: ${response.statusCode}');
+      // AUDIT FIX (security): response bodies carry user data and are readable
+      // via `adb logcat` in a release build — debug only.
+      if (kDebugMode) debugPrint('Products response body: ${response.body}');
 
       if (response.statusCode == 200) {
         var data = jsonDecode(response.body) as List;
@@ -998,11 +985,11 @@ class _MakeupTryOnScreenState extends State<MakeupTryOnScreen> {
         }
       } else {
         _showSnackBar('Failed to load products. Status: ${response.statusCode}', Colors.red);
-        print('Products API error: ${response.body}');
+        if (kDebugMode) debugPrint('Products API error: ${response.body}');
       }
     } catch (e) {
       _showSnackBar('Error loading products: $e', Colors.red);
-      print('Exception in _loadProducts: $e');
+      debugPrint('Exception in _loadProducts: $e');
     } finally {
       setState(() => _isLoading = false);
     }
@@ -1028,10 +1015,10 @@ class _MakeupTryOnScreenState extends State<MakeupTryOnScreen> {
         productIds = [_products.first.id];
       }
 
-      print('Selected product IDs: $productIds');
+      debugPrint('Selected product IDs: $productIds');
 
 
-      print('Selected product IDs: $productIds'); // Debug print
+      debugPrint('Selected product IDs: $productIds'); // Debug print
 
       final Map<String, dynamic> requestData = {
         "image_id": int.parse(_uploadedImageId!),
@@ -1071,7 +1058,7 @@ class _MakeupTryOnScreenState extends State<MakeupTryOnScreen> {
       if (_selectedDetailedCategory == "MANGTIKA") {
         // nothing extra needed, product_id already included
       }
-      print('Request Data: ${jsonEncode(requestData)}'); // Debug print
+      debugPrint('Request Data: ${jsonEncode(requestData)}'); // Debug print
 
       final response = await http.post(
         Uri.parse('$baseUrl/images/apply-makeup'),
@@ -1085,19 +1072,19 @@ class _MakeupTryOnScreenState extends State<MakeupTryOnScreen> {
         }),
         // body: jsonEncode(requestData),
       );
-      print('Response: ${response.statusCode} - ${response.body}');
+      if (kDebugMode) debugPrint('Response: ${response.statusCode} - ${response.body}');
 
-      print('Response Status: ${response.statusCode}'); // Debug print
-      print('Response Headers: ${response.headers}'); // Debug print
-      print('Response Body Length: ${response.bodyBytes.length}'); // Debug print
+      debugPrint('Response Status: ${response.statusCode}'); // Debug print
+      debugPrint('Response Headers: ${response.headers}'); // Debug print
+      if (kDebugMode) debugPrint('Response Body Length: ${response.bodyBytes.length}'); // Debug print
 
       if (response.statusCode == 200 || response.statusCode == 201) {
         final contentType = response.headers['content-type'];
         if (contentType != null && contentType.contains('application/json')) {
           final jsonResponse = jsonDecode(response.body);
-          print('Makeup JSON Response: $jsonResponse');
+          debugPrint('Makeup JSON Response: $jsonResponse');
           String imageUrl =
-              'https://www.happywedz.com/ai/api/images/${jsonResponse['processed_image_id']}';
+              '${ApiConfig.baseUrl}/ai/api/images/${jsonResponse['processed_image_id']}';
 
           final imageResponse = await http.get(Uri.parse(imageUrl));
 
@@ -1112,9 +1099,9 @@ class _MakeupTryOnScreenState extends State<MakeupTryOnScreen> {
               Colors.red,
             );
           }
-          print(imageResponse.statusCode);
-          print(imageResponse);
-          print(imageUrl);
+          debugPrint('${imageResponse.statusCode}');
+          debugPrint('${imageResponse}');
+          debugPrint(imageUrl);
         }
         //   final imageUrl = jsonResponse['url'];
         //   if (imageUrl != null) {
@@ -1149,9 +1136,9 @@ class _MakeupTryOnScreenState extends State<MakeupTryOnScreen> {
         // }
       }
       else {
-        print(_products);
-        print(response);
-        print(response.statusCode);
+        debugPrint('${_products}');
+        debugPrint('${response}');
+        debugPrint('${response.statusCode}');
         String errorMessage = 'Failed to apply makeup. Status: ${response.statusCode}';
 
 
@@ -1160,14 +1147,14 @@ class _MakeupTryOnScreenState extends State<MakeupTryOnScreen> {
         try {
           final errorResponse = jsonDecode(response.body);
           errorMessage += '\nError: ${errorResponse.toString()}';
-          print('API Error Response: $errorResponse'); // Debug print
+          debugPrint('API Error Response: $errorResponse'); // Debug print
         } catch (e) {
           errorMessage += '\nResponse: ${response.body}';
         }
         _showSnackBar(errorMessage, Colors.red);
       }
     } catch (e) {
-      print('Exception in _applyMakeup: $e'); // Debug print
+      debugPrint('Exception in _applyMakeup: $e'); // Debug print
       _showSnackBar('Error applying makeup: $e', Colors.red);
     } finally {
       setState(() => _isLoading = false);
@@ -1182,14 +1169,7 @@ class _MakeupTryOnScreenState extends State<MakeupTryOnScreen> {
   }
 
   void _showSnackBar(String message, Color color) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(message),
-        backgroundColor: color,
-        behavior: SnackBarBehavior.floating,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-      ),
-    );
+    AppSnackbar.info(context, message);
   }
 
   void _saveResult() {
@@ -1363,7 +1343,7 @@ class LancomeMakeupTryOnScreen extends StatefulWidget {
 
 class _LancomeMakeupTryOnScreenState extends State<LancomeMakeupTryOnScreen>
     with TickerProviderStateMixin {
-  final String baseUrl = 'https://www.happywedz.com/ai/api';
+  final String baseUrl = '${ApiConfig.baseUrl}/ai/api';
   final ImagePicker _picker = ImagePicker();
 
   File? _selectedImage;
@@ -1529,7 +1509,7 @@ class _LancomeMakeupTryOnScreenState extends State<LancomeMakeupTryOnScreen>
                   style: TextStyle(
                     fontSize: 16,
                     fontWeight: FontWeight.w300,
-                    color: Colors.white.withOpacity(0.9),
+                    color: Colors.white.withValues(alpha: 0.9),
                     letterSpacing: 1.5,
                   ),
                 ),
@@ -1557,7 +1537,7 @@ class _LancomeMakeupTryOnScreenState extends State<LancomeMakeupTryOnScreen>
         borderRadius: BorderRadius.circular(25),
         boxShadow: [
           BoxShadow(
-            color: Color(0xFFE91E63).withOpacity(0.1),
+            color: Color(0xFFE91E63).withValues(alpha: 0.1),
             blurRadius: 20,
             offset: Offset(0, 10),
           ),
@@ -1596,7 +1576,7 @@ class _LancomeMakeupTryOnScreenState extends State<LancomeMakeupTryOnScreen>
         borderRadius: BorderRadius.circular(25),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withOpacity(0.05),
+            color: Colors.black.withValues(alpha: 0.05),
             blurRadius: 20,
             offset: Offset(0, 10),
           ),
@@ -1634,13 +1614,13 @@ class _LancomeMakeupTryOnScreenState extends State<LancomeMakeupTryOnScreen>
                   end: Alignment.bottomRight,
                   colors: [
                     Color(0xFFFCE4EC),
-                    Color(0xFFF8BBD9).withOpacity(0.3),
+                    Color(0xFFF8BBD9).withValues(alpha: 0.3),
                     Color(0xFFFCE4EC),
                   ],
                 ),
                 borderRadius: BorderRadius.circular(20),
                 border: Border.all(
-                  color: Color(0xFFE91E63).withOpacity(0.3),
+                  color: Color(0xFFE91E63).withValues(alpha: 0.3),
                   width: 2,
                 ),
               ),
@@ -1655,7 +1635,7 @@ class _LancomeMakeupTryOnScreenState extends State<LancomeMakeupTryOnScreen>
                   Container(
                     padding: EdgeInsets.all(20),
                     decoration: BoxDecoration(
-                      color: Color(0xFFE91E63).withOpacity(0.1),
+                      color: Color(0xFFE91E63).withValues(alpha: 0.1),
                       shape: BoxShape.circle,
                     ),
                     child: Icon(
@@ -1735,7 +1715,7 @@ class _LancomeMakeupTryOnScreenState extends State<LancomeMakeupTryOnScreen>
         borderRadius: BorderRadius.circular(25),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withOpacity(0.05),
+            color: Colors.black.withValues(alpha: 0.05),
             blurRadius: 20,
             offset: Offset(0, 10),
           ),
@@ -1763,8 +1743,8 @@ class _LancomeMakeupTryOnScreenState extends State<LancomeMakeupTryOnScreen>
           Container(
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(15),
-              border: Border.all(color: Color(0xFFE91E63).withOpacity(0.3)),
-              color: Color(0xFFFCE4EC).withOpacity(0.3),
+              border: Border.all(color: Color(0xFFE91E63).withValues(alpha: 0.3)),
+              color: Color(0xFFFCE4EC).withValues(alpha: 0.3),
             ),
             child: DropdownButtonFormField<String>(
               value: _selectedDetailedCategory,
@@ -1853,12 +1833,12 @@ class _LancomeMakeupTryOnScreenState extends State<LancomeMakeupTryOnScreen>
                         ),
                         borderRadius: BorderRadius.circular(15),
                         border: Border.all(
-                          color: isSelected ? Color(0xFFE91E63) : Colors.grey.withOpacity(0.3),
+                          color: isSelected ? Color(0xFFE91E63) : Colors.grey.withValues(alpha: 0.3),
                           width: 2,
                         ),
                         boxShadow: [
                           BoxShadow(
-                            color: (isSelected ? Color(0xFFE91E63) : Colors.grey).withOpacity(0.2),
+                            color: (isSelected ? Color(0xFFE91E63) : Colors.grey).withValues(alpha: 0.2),
                             blurRadius: 8,
                             offset: Offset(0, 4),
                           ),
@@ -1907,7 +1887,7 @@ class _LancomeMakeupTryOnScreenState extends State<LancomeMakeupTryOnScreen>
         borderRadius: BorderRadius.circular(25),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withOpacity(0.05),
+            color: Colors.black.withValues(alpha: 0.05),
             blurRadius: 20,
             offset: Offset(0, 10),
           ),
@@ -2001,10 +1981,10 @@ class _LancomeMakeupTryOnScreenState extends State<LancomeMakeupTryOnScreen>
                 child: SliderTheme(
                   data: SliderTheme.of(context).copyWith(
                     activeTrackColor: Color(0xFFE91E63),
-                    inactiveTrackColor: Color(0xFFE91E63).withOpacity(0.2),
+                    inactiveTrackColor: Color(0xFFE91E63).withValues(alpha: 0.2),
                     thumbColor: Color(0xFFE91E63),
                     thumbShape: RoundSliderThumbShape(enabledThumbRadius: 10),
-                    overlayColor: Color(0xFFE91E63).withOpacity(0.2),
+                    overlayColor: Color(0xFFE91E63).withValues(alpha: 0.2),
                     trackHeight: 6,
                   ),
                   child: Slider(
@@ -2078,12 +2058,12 @@ class _LancomeMakeupTryOnScreenState extends State<LancomeMakeupTryOnScreen>
                     color: c,
                     shape: BoxShape.circle,
                     border: Border.all(
-                      color: isSelected ? Color(0xFFD81B60) : Colors.grey.withOpacity(0.3),
+                      color: isSelected ? Color(0xFFD81B60) : Colors.grey.withValues(alpha: 0.3),
                       width: isSelected ? 3 : 1,
                     ),
                     boxShadow: isSelected ? [
                       BoxShadow(
-                        color: Color(0xFFE91E63).withOpacity(0.4),
+                        color: Color(0xFFE91E63).withValues(alpha: 0.4),
                         blurRadius: 8,
                         offset: Offset(0, 2),
                       ),
@@ -2109,7 +2089,7 @@ class _LancomeMakeupTryOnScreenState extends State<LancomeMakeupTryOnScreen>
         borderRadius: BorderRadius.circular(30),
         boxShadow: [
           BoxShadow(
-            color: Color(0xFFE91E63).withOpacity(0.4),
+            color: Color(0xFFE91E63).withValues(alpha: 0.4),
             blurRadius: 15,
             offset: Offset(0, 8),
           ),
@@ -2166,7 +2146,7 @@ class _LancomeMakeupTryOnScreenState extends State<LancomeMakeupTryOnScreen>
         borderRadius: BorderRadius.circular(25),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withOpacity(0.05),
+            color: Colors.black.withValues(alpha: 0.05),
             blurRadius: 20,
             offset: Offset(0, 10),
           ),
@@ -2195,7 +2175,7 @@ class _LancomeMakeupTryOnScreenState extends State<LancomeMakeupTryOnScreen>
               borderRadius: BorderRadius.circular(20),
               boxShadow: [
                 BoxShadow(
-                  color: Color(0xFFE91E63).withOpacity(0.2),
+                  color: Color(0xFFE91E63).withValues(alpha: 0.2),
                   blurRadius: 15,
                   offset: Offset(0, 8),
                 ),
@@ -2372,7 +2352,7 @@ class _LancomeMakeupTryOnScreenState extends State<LancomeMakeupTryOnScreen>
 
 
 
-        print('Upload successful: $_uploadedImageId');
+        debugPrint('Upload successful: $_uploadedImageId');
         _showSnackBar('Image uploaded successfully! ✨', Colors.green, Icons.check_circle);
       } else {
         _showSnackBar('Failed to upload image', Colors.red, Icons.error);
@@ -2389,10 +2369,10 @@ class _LancomeMakeupTryOnScreenState extends State<LancomeMakeupTryOnScreen>
 
     try {
       final url = '$baseUrl/products/filter_products?category=$_selectedCategory&detailed_category=$_selectedDetailedCategory';
-      print('Loading products from: $url');
+      debugPrint('Loading products from: $url');
 
       final response = await http.get(Uri.parse(url));
-      print('Products response status: ${response.statusCode}');
+      debugPrint('Products response status: ${response.statusCode}');
 
       if (response.statusCode == 200) {
         var data = jsonDecode(response.body) as List;
@@ -2484,7 +2464,7 @@ class _LancomeMakeupTryOnScreenState extends State<LancomeMakeupTryOnScreen>
         final contentType = response.headers['content-type'];
         if (contentType != null && contentType.contains('application/json')) {
           final jsonResponse = jsonDecode(response.body);
-          String imageUrl = 'https://www.happywedz.com/ai/api/images/${jsonResponse['processed_image_id']}';
+          String imageUrl = '${ApiConfig.baseUrl}/ai/api/images/${jsonResponse['processed_image_id']}';
 
           final imageResponse = await http.get(Uri.parse(imageUrl));
 
@@ -2492,9 +2472,9 @@ class _LancomeMakeupTryOnScreenState extends State<LancomeMakeupTryOnScreen>
             setState(() {
               _resultImage = imageResponse.bodyBytes;
             });
-            print('Makeup applied successfully!');
-            print(response);
-            print(response.body);
+            debugPrint('Makeup applied successfully!');
+            debugPrint('${response}');
+            if (kDebugMode) debugPrint(response.body);
             _showSnackBar('Makeup applied successfully! ✨', Colors.green, Icons.auto_fix_high);
           } else {
             _showSnackBar('Failed to load processed image', Colors.red, Icons.error);
@@ -2516,23 +2496,23 @@ class _LancomeMakeupTryOnScreenState extends State<LancomeMakeupTryOnScreen>
     return '#${hex.substring(2).toUpperCase()}';
   }
 
+  /// Routes every call site through the shared snackbar system. The [color]
+  /// argument callers already pass decides the tone, so no call site changes.
   void _showSnackBar(String message, Color color, IconData icon) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Row(
-          children: [
-            Icon(icon, color: Colors.white),
-            SizedBox(width: 10),
-            Expanded(child: Text(message, style: TextStyle(fontWeight: FontWeight.w500))),
-          ],
-        ),
-        backgroundColor: color,
-        behavior: SnackBarBehavior.floating,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(15)),
-        margin: EdgeInsets.all(20),
-        duration: Duration(seconds: 3),
-      ),
-    );
+    if (!mounted) return;
+
+    final AppSnackType type;
+    if (color == Colors.red || color == AppColors.error) {
+      type = AppSnackType.error;
+    } else if (color == Colors.green || color == AppColors.success) {
+      type = AppSnackType.success;
+    } else if (color == Colors.orange || color == AppColors.warning) {
+      type = AppSnackType.warning;
+    } else {
+      type = AppSnackType.info;
+    }
+
+    AppSnackbar.show(context, message: message, type: type);
   }
   // Future<void> _saveResult() async {
   //   if (_resultImage == null) return;
@@ -2724,7 +2704,7 @@ class Product {
 //                                   end: Alignment.bottomCenter,
 //                                   colors: [
 //                                     Colors.transparent,
-//                                     Colors.pink.withOpacity(0.3),
+//                                     Colors.pink.withValues(alpha: 0.3),
 //                                   ],
 //                                 ),
 //                               ),
@@ -3114,7 +3094,7 @@ class Product {
 //                   // Loading Overlay
 //                   if (isLoading)
 //                     Container(
-//                       color: Colors.pink.withOpacity(0.7),
+//                       color: Colors.pink.withValues(alpha: 0.7),
 //                       child: const Center(
 //                         child: Column(
 //                           mainAxisSize: MainAxisSize.min,
@@ -3344,7 +3324,7 @@ class Product {
 //                               shape: BoxShape.circle,
 //                               boxShadow: [
 //                                 BoxShadow(
-//                                   color: Colors.black.withOpacity(0.2),
+//                                   color: Colors.black.withValues(alpha: 0.2),
 //                                   blurRadius: 4,
 //                                   spreadRadius: 1,
 //                                 ),
@@ -3477,7 +3457,7 @@ class Product {
 //               margin: const EdgeInsets.symmetric(horizontal: 20),
 //               padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 16),
 //               decoration: BoxDecoration(
-//                 color: Colors.pink.withOpacity(0.8),
+//                 color: Colors.pink.withValues(alpha: 0.8),
 //                 borderRadius: BorderRadius.circular(20),
 //               ),
 //               child: const Row(

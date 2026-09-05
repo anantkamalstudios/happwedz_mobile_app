@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
-import '../Bottombars/Vendor.dart';
+import '../core/core.dart';
+
 
 // class PhotographerScreen extends StatefulWidget {
 //
@@ -88,7 +89,7 @@ import '../Bottombars/Vendor.dart';
 //       child: Container(
 //         padding: const EdgeInsets.symmetric(horizontal: 16.0),
 //         decoration: BoxDecoration(
-//           color: Colors.white.withOpacity(0.9),
+//           color: Colors.white.withValues(alpha: 0.9),
 //           borderRadius: BorderRadius.circular(25),
 //         ),
 //         child: const TextField(
@@ -113,7 +114,7 @@ import '../Bottombars/Vendor.dart';
 //             borderRadius: BorderRadius.circular(12),
 //             boxShadow: [
 //               BoxShadow(
-//                 color: Colors.black.withOpacity(0.1),
+//                 color: Colors.black.withValues(alpha: 0.1),
 //                 blurRadius: 8,
 //                 offset: const Offset(0, 2),
 //               ),
@@ -276,9 +277,10 @@ import '../Bottombars/Vendor.dart';
 // }
 import 'dart:convert';
 import 'package:http/http.dart' as http;
+import 'package:happy_wedz/core/config/api_config.dart';
 
 Future<List<Vendor>> fetchPhotographers() async {
-  final url = Uri.parse('https://happywedz.com/api/vendor-services?subCategory=photographers');
+  final url = Uri.parse('${ApiConfig.apiBase}/vendor-services?subCategory=photographers');
   final response = await http.get(url);
 
   if (response.statusCode == 200) {
@@ -333,9 +335,9 @@ class Vendor {
     if (json['media']?['gallery'] != null) {
       for (var img in json['media']['gallery']) {
         if (img is Map && img['id'] != null) {
-          imagesList.add('https://happywedz.com/uploads/${img['id']}');
+          imagesList.add('${ApiConfig.baseUrl}/uploads/${img['id']}');
         } else if (img is String) {
-          imagesList.add('https://happywedz.com$img');
+          imagesList.add('${ApiConfig.baseUrl}$img');
         }
       }
     }
@@ -408,7 +410,7 @@ class _PhotographerScreenState extends State<PhotographerScreen> {
                   future: _vendorsFuture,
                   builder: (context, snapshot) {
                     if (snapshot.connectionState == ConnectionState.waiting) {
-                      return const Center(child: CircularProgressIndicator());
+                      return const AppLoader();
                     } else if (snapshot.hasError) {
                       return Center(child: Text('Error: ${snapshot.error}'));
                     } else if (!snapshot.hasData || snapshot.data!.isEmpty) {
@@ -451,7 +453,7 @@ class _PhotographerScreenState extends State<PhotographerScreen> {
         decoration: BoxDecoration(
           color: Colors.white,
           borderRadius: BorderRadius.circular(12),
-          boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.1), blurRadius: 8, offset: const Offset(0, 2))],
+          boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.1), blurRadius: 8, offset: const Offset(0, 2))],
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -508,7 +510,7 @@ class _PhotographerScreenState extends State<PhotographerScreen> {
       padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 8.0),
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 16.0),
-        decoration: BoxDecoration(color: Colors.white.withOpacity(0.9), borderRadius: BorderRadius.circular(25)),
+        decoration: BoxDecoration(color: Colors.white.withValues(alpha: 0.9), borderRadius: BorderRadius.circular(25)),
         child: const TextField(
           decoration: InputDecoration(
             hintText: 'Search wedding photographers...',
@@ -616,13 +618,7 @@ class _PhotographerDetailsScreenState extends State<PhotographerDetailsScreen> w
                     },
                     itemCount: vendor.images.length,
                     itemBuilder: (context, index) {
-                      return Image.network(
-                        vendor.images[index],
-                        fit: BoxFit.cover,
-                        errorBuilder: (context, error, stackTrace) => const Center(
-                          child: Icon(Icons.photo_camera, size: 50, color: Colors.white54),
-                        ),
-                      );
+                      return NetworkImageWidget(url: vendor.images[index], fit: BoxFit.cover);
                     },
                   ),
                   Positioned(
@@ -679,7 +675,7 @@ class _PhotographerDetailsScreenState extends State<PhotographerDetailsScreen> w
                                 margin: const EdgeInsets.only(right: 12),
                                 child: ClipRRect(
                                   borderRadius: BorderRadius.circular(12),
-                                  child: Image.network(vendor.images[index], fit: BoxFit.cover),
+                                  child: NetworkImageWidget(url: vendor.images[index], fit: BoxFit.cover),
                                 ),
                               );
                             },

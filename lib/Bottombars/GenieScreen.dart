@@ -1,21 +1,14 @@
-import 'dart:math';
 
 import 'package:flutter/material.dart';
-import 'dart:math' as math;
+import 'package:happy_wedz/core/config/api_config.dart';
 
 import 'dart:convert';
-import 'dart:math' as math;
-import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:http/http.dart' as http;
 
 
 
 
-import 'dart:convert';
-import 'package:flutter/material.dart';
-import 'package:http/http.dart' as http;
-import 'package:shared_preferences/shared_preferences.dart';
 
 /// A self-contained, single-file Chat screen inspired by ChatGPT for the
 /// HappyWedz AI backend. It handles:
@@ -28,7 +21,12 @@ import 'package:shared_preferences/shared_preferences.dart';
 ///
 /// NOTE: Add `http` and `shared_preferences` to pubspec.yaml dependencies.
 
-const String kBaseUrl = 'http://shaadiai.happywedz.com';
+/// AUDIT FIX (broken in release builds): this was `http://…`. Android blocks
+/// cleartext traffic by default at this target SDK and the app ships no
+/// exception for it, so every Genie request failed on device. The host serves
+/// the same API over TLS, so the scheme is corrected here too — see the note on
+/// `ApiService.baseUrl` in lib/ai_chat_screen/ai_chat_screen.dart.
+const String kBaseUrl = ApiConfig.aiChatBaseUrl;
 
 class GenieScreen extends StatefulWidget {
   const GenieScreen({super.key});
@@ -69,6 +67,20 @@ class ApiService {
   final http.Client client;
   ApiService({http.Client? client}) : client = client ?? http.Client();
 
+  /// AUDIT FIX: the reference client (`Genie.jsx`/`HomeGennie.jsx`) sends
+  /// `Authorization: Bearer <token>` on every chat call; this client sent
+  /// none, which is the likely cause of empty/failing chat history for
+  /// signed-in users. See the matching fix on `ai_chat_screen.dart`'s
+  /// `ApiService`.
+  Future<Map<String, String>> _headers({String? contentType}) async {
+    final prefs = await SharedPreferences.getInstance();
+    final token = prefs.getString(ApiConfig.authTokenKey);
+    return {
+      if (contentType != null) 'Content-Type': contentType,
+      if (token != null && token.isNotEmpty) 'Authorization': 'Bearer $token',
+    };
+  }
+
   Future<Map<String, dynamic>> sendMessage({
     required String sessionId,
     required int? userId,
@@ -82,7 +94,7 @@ class ApiService {
     });
 
     final res = await client.post(uri,
-        headers: {"Content-Type": "application/json"}, body: body);
+        headers: await _headers(contentType: 'application/json'), body: body);
 
     if (res.statusCode >= 200 && res.statusCode < 300) {
       final decoded = jsonDecode(res.body);
@@ -95,10 +107,16 @@ class ApiService {
 
   Future<List<Map<String, dynamic>>> fetchChatHistory(String sessionId) async {
     final uri = Uri.parse('$kBaseUrl/api/chat_history?session_id=$sessionId');
-    final res = await client.get(uri);
+    final res = await client.get(uri, headers: await _headers());
     if (res.statusCode >= 200 && res.statusCode < 300) {
       final decoded = jsonDecode(res.body);
-      final items = decoded['data'] as List<dynamic>? ?? [];
+      // AUDIT FIX: tolerant of the backend answering either `{data: [...]}`
+      // or the list directly, matching the reference client's `raw?.data ??
+      // raw` unwrapping.
+      final unwrapped = decoded is Map && decoded.containsKey('data')
+          ? decoded['data']
+          : decoded;
+      final items = unwrapped is List ? unwrapped : <dynamic>[];
       return items.cast<Map<String, dynamic>>();
     }
     return [];
@@ -208,8 +226,12 @@ class _GenieScreenState extends State<GenieScreen> with TickerProviderStateMixin
         query: text,
       );
 
-      // backend returns wrapper -> decoded['data']
-      final data = apiResp['data'] as Map<String, dynamic>?;
+      // backend returns wrapper -> decoded['data'], but AUDIT FIX: tolerate
+      // the backend answering the payload directly too (matches the
+      // reference client's `raw?.data ?? raw` unwrapping).
+      final unwrapped =
+          apiResp.containsKey('data') ? apiResp['data'] : apiResp;
+      final data = unwrapped is Map<String, dynamic> ? unwrapped : null;
       if (data == null) throw Exception('Malformed response');
 
       // Update session id if provided
@@ -344,7 +366,7 @@ class _GenieScreenState extends State<GenieScreen> with TickerProviderStateMixin
               topRight: Radius.circular(18),
               bottomLeft: Radius.circular(18),
             ),
-            boxShadow: [BoxShadow(color: Colors.grey.withOpacity(0.12), blurRadius: 8)],
+            boxShadow: [BoxShadow(color: Colors.grey.withValues(alpha: 0.12), blurRadius: 8)],
           ),
           child: Text(msg.text, style: const TextStyle(fontSize: 15)),
         ),
@@ -374,7 +396,7 @@ class _GenieScreenState extends State<GenieScreen> with TickerProviderStateMixin
                   topRight: Radius.circular(18),
                   bottomRight: Radius.circular(18),
                 ),
-                boxShadow: [BoxShadow(color: Colors.pinkAccent.withOpacity(0.08), blurRadius: 10)],
+                boxShadow: [BoxShadow(color: Colors.pinkAccent.withValues(alpha: 0.08), blurRadius: 10)],
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -452,7 +474,14 @@ class _GenieScreenState extends State<GenieScreen> with TickerProviderStateMixin
               decoration: BoxDecoration(color: Colors.white, boxShadow: [BoxShadow(color: Colors.black12, blurRadius: 6)]),
               child: Row(
                 children: [
-                  IconButton(onPressed: () {}, icon: const Icon(Icons.add, color: Colors.pinkAccent)),
+                  // AUDIT NOTE:
+                  // This "+" button had an empty `onPressed: () {}` — it was
+                  // visible and pressable but did nothing. "New chat" already
+                  // exists in the app bar above (Icons.add_circle_outline), so
+                  // there is no missing feature to wire up here.
+                  // Kept intentionally and commented out as requested.
+                  // Do not remove without confirming with the project owner.
+                  // IconButton(onPressed: () {}, icon: const Icon(Icons.add, color: Colors.pinkAccent)),
                   const SizedBox(width: 6),
                   Expanded(
                     child: Container(
@@ -792,7 +821,7 @@ class _HistoryPanel extends StatelessWidget {
 //                 ),
 //                 boxShadow: [
 //                   BoxShadow(
-//                     color: Colors.pinkAccent.withOpacity(0.15),
+//                     color: Colors.pinkAccent.withValues(alpha: 0.15),
 //                     blurRadius: 12,
 //                     offset: const Offset(0, 6),
 //                   ),
@@ -823,7 +852,7 @@ class _HistoryPanel extends StatelessWidget {
 //           ),
 //           boxShadow: [
 //             BoxShadow(
-//               color: Colors.grey.withOpacity(0.15),
+//               color: Colors.grey.withValues(alpha: 0.15),
 //               blurRadius: 8,
 //               offset: const Offset(0, 4),
 //             ),
@@ -1223,7 +1252,7 @@ class _HistoryPanel extends StatelessWidget {
 //                     ),
 //                     boxShadow: [
 //                       BoxShadow(
-//                         color: Colors.pinkAccent.withOpacity(0.15),
+//                         color: Colors.pinkAccent.withValues(alpha: 0.15),
 //                         blurRadius: 12,
 //                         offset: const Offset(0, 6),
 //                       ),
@@ -1288,7 +1317,7 @@ class _HistoryPanel extends StatelessWidget {
 //           ),
 //           boxShadow: [
 //             BoxShadow(
-//               color: Colors.grey.withOpacity(0.15),
+//               color: Colors.grey.withValues(alpha: 0.15),
 //               blurRadius: 8,
 //               offset: const Offset(0, 4),
 //             ),
@@ -1319,7 +1348,7 @@ class _HistoryPanel extends StatelessWidget {
 //           borderRadius: BorderRadius.circular(18),
 //           boxShadow: [
 //             BoxShadow(
-//               color: Colors.pink.shade100.withOpacity(0.3),
+//               color: Colors.pink.shade100.withValues(alpha: 0.3),
 //               blurRadius: 8,
 //               offset: const Offset(0, 4),
 //             ),
@@ -1384,7 +1413,7 @@ class _HistoryPanel extends StatelessWidget {
 //                   border: Border.all(color: Colors.pink.shade50, width: 1.5),
 //                   boxShadow: [
 //                     BoxShadow(
-//                       color: Colors.grey.withOpacity(0.08),
+//                       color: Colors.grey.withValues(alpha: 0.08),
 //                       blurRadius: 6,
 //                       offset: const Offset(0, 3),
 //                     ),
@@ -1423,7 +1452,7 @@ class _HistoryPanel extends StatelessWidget {
 //                     boxShadow: [
 //                       BoxShadow(
 //                         color:
-//                         Colors.pinkAccent.withOpacity(0.3 * normalized),
+//                         Colors.pinkAccent.withValues(alpha: 0.3 * normalized),
 //                         blurRadius: 8 + (6 * normalized),
 //                         spreadRadius: 1,
 //                       ),
