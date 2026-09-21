@@ -22,7 +22,7 @@
 //    // START: FlutterFire Configuration
 //    id("com.google.gms.google-services") version("4.3.15") apply false
 //    // END: FlutterFire Configuration
-//    id("org.jetbrains.kotlin.android") version "2.2.20" apply false
+//    id("org.jetbrains.kotlin.android") version "2.1.0" apply false
 //}
 //
 //include(":app")
@@ -52,14 +52,14 @@ pluginManagement {
 plugins {
     id("dev.flutter.flutter-plugin-loader") version "1.0.0"
 
-    // AGP — kept at or above the minimum Flutter supports
+    // ✅ Update AGP from 8.7.3 → 8.9.1
     id("com.android.application") version "8.11.1" apply false
     id("com.android.library") version "8.11.1" apply false
 
     // FlutterFire
     id("com.google.gms.google-services") version("4.3.15") apply false
 
-    // Kotlin
+    // Kotlin – keep your version
     id("org.jetbrains.kotlin.android") version "2.2.20" apply false
 }
 

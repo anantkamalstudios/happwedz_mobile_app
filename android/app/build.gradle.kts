@@ -39,8 +39,8 @@ android {
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = flutter.minSdkVersion
         targetSdk = 36
-        versionCode = 9
-        versionName = "1.0.9"
+        versionCode = 21
+        versionName = "1.0.21"
     }
 //    signingConfigs {
 //        release {
@@ -51,21 +51,31 @@ android {
 //        }
 //    }
     signingConfigs {
-        create("release") {
-            keyAlias = keystoreProperties["keyAlias"] as String
-            keyPassword = keystoreProperties["keyPassword"] as String
-            storeFile = file(keystoreProperties["storeFile"] as String)
-            storePassword = keystoreProperties["storePassword"] as String
+        if (keystorePropertiesFile.exists()) {
+            create("release") {
+                keyAlias = keystoreProperties["keyAlias"]?.toString()
+                keyPassword = keystoreProperties["keyPassword"]?.toString()
+                storeFile = file(keystoreProperties["storeFile"]!!.toString())
+                storePassword = keystoreProperties["storePassword"]?.toString()
+            }
         }
     }
 
+
     buildTypes {
+        debug {
+
+        }
+
         release {
-            signingConfig = signingConfigs.getByName("release")
-            isMinifyEnabled = false     // Disable code shrinking
-            isShrinkResources = false   // Disable resource shrinking
+            if (keystorePropertiesFile.exists()) {
+                signingConfig = signingConfigs.getByName("release")
+            }
+            isMinifyEnabled = false
+            isShrinkResources = false
         }
     }
+
 
 
 

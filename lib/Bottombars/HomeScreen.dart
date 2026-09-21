@@ -11,6 +11,7 @@ import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:happy_wedz/core/config/api_config.dart';
+import 'package:happy_wedz/core/services/vendor_visibility.dart';
 import '../core/core.dart';
 import '../WedChecklist/ChecklistScreen.dart';
 import '../Wishlist/Wishlistscreen.dart';
@@ -1117,9 +1118,14 @@ class _WeddingHomePageState extends State<WeddingHomePage> {
 
       if (response.statusCode == 200) {
         final decoded = json.decode(response.body);
-        final data = (decoded is Map && decoded['data'] is List)
-            ? decoded['data'] as List<dynamic>
-            : (decoded is List ? decoded : <dynamic>[]);
+        // Hidden listings are dropped before the count below, so the "N
+        // results" line matches what is actually on screen when the server
+        // sends no pagination block.
+        final data = visibleVendors(
+          (decoded is Map && decoded['data'] is List)
+              ? decoded['data'] as List<dynamic>
+              : (decoded is List ? decoded : <dynamic>[]),
+        );
 
         int total = data.length;
         if (decoded is Map && decoded['pagination'] is Map) {
@@ -1423,10 +1429,13 @@ class _WeddingHomePageState extends State<WeddingHomePage> {
       if (response.statusCode == 200) {
         final decoded = json.decode(response.body);
 
-        // API shape might vary; try to get data reliably
-        final data = (decoded is Map && decoded['data'] is List)
-            ? decoded['data'] as List<dynamic>
-            : (decoded is List ? decoded : []);
+        // API shape might vary; try to get data reliably. Hidden listings
+        // are dropped so this rail matches what shows up everywhere else.
+        final data = visibleVendors(
+          (decoded is Map && decoded['data'] is List)
+              ? decoded['data'] as List<dynamic>
+              : (decoded is List ? decoded : []),
+        );
 
         setState(() {
           venues = data;
@@ -1457,9 +1466,11 @@ class _WeddingHomePageState extends State<WeddingHomePage> {
 
       if (response.statusCode == 200) {
         final decoded = json.decode(response.body);
-        final data = (decoded is Map && decoded['data'] is List)
-            ? decoded['data'] as List<dynamic>
-            : (decoded is List ? decoded : []);
+        final data = visibleVendors(
+          (decoded is Map && decoded['data'] is List)
+              ? decoded['data'] as List<dynamic>
+              : (decoded is List ? decoded : []),
+        );
 
         setState(() {
           photographers = data;
@@ -4123,7 +4134,7 @@ class _CategoryItemsScreenState extends State<CategoryItemsScreen> {
       final response = await http.get(Uri.parse(url));
 
       if (response.statusCode == 200) {
-        final List<dynamic> data = json.decode(response.body);
+        final data = visibleVendors(json.decode(response.body));
         setState(() {
           _services = data;
           _loading = false;

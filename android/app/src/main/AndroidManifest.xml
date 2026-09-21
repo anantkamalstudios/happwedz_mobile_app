@@ -1,31 +1,49 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
-<!--    &lt;!&ndash;  🔥 STORAGE PERMISSIONS  &ndash;&gt;-->
-<!--    &lt;!&ndash;  For Android 9 and below  &ndash;&gt;-->
-<!--    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE"/>-->
-<!--    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28"/>-->
-<!--    &lt;!&ndash;  🔥 For Android 10 (legacy access)  &ndash;&gt;-->
-<!--    <uses-permission android:name="android.permission.ACCESS_MEDIA_LOCATION"/>-->
-<!--    &lt;!&ndash;  🔥 Android 11+ Scoped Storage  &ndash;&gt;-->
-<!--    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE"/>-->
-<!--    &lt;!&ndash;  🔥 Android 13+ media-specific permissions  &ndash;&gt;-->
-<!--    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES"/>-->
-<!--    <uses-permission android:name="android.permission.READ_MEDIA_VIDEO"/>-->
-<!--    <uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED"/>-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <!--
+      AUDIT FIX: the release manifest declared no INTERNET permission. It only
+      worked because the Firebase/Play-Services libraries happen to declare it
+      and the merger pulled it in — so the entire app's networking depended on a
+      transitive dependency nobody controls. `src/debug` and `src/profile`
+      declare it, which is why this never showed up while developing. Declared
+      explicitly here so a dependency change can't silently kill every API call
+      in a release build. ACCESS_NETWORK_STATE backs `connectivity_plus`.
+    -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- Approximate location only: the home page detects the user's city on
+         open. A city needs no GPS fix, so fine location is not requested. -->
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
 
-<!--    &lt;!&ndash; Android 12 and below &ndash;&gt;-->
-<!--    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE"-->
-<!--        android:maxSdkVersion="32"/>-->
+    <!-- FORCE REMOVE ALL FILES ACCESS added by any library -->
+    <uses-permission
+        android:name="android.permission.MANAGE_EXTERNAL_STORAGE"
+        tools:node="remove" />
 
-<!--    &lt;!&ndash; Android 13+ media permissions &ndash;&gt;-->
-<!--    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES"/>-->
-<!--    <uses-permission android:name="android.permission.READ_MEDIA_VIDEO"/>-->
+    <!--
+      POLICY FIX: Google Play rejects apps targeting API 33+ that declare the
+      broad photo/video permissions when system pickers would do. We never
+      request these ourselves - the `open_filex` plugin declares them in its own
+      manifest and the merger pulled them into the release APK, which is what
+      tripped the "Use alternative system pickers for photos / videos" review.
+      All picking goes through `image_picker` (system picker, no permission),
+      and the only OpenFilex.open() call targets a PDF in the app's private
+      documents directory, so nothing here needs media read access. Stripped at
+      merge time so a plugin can't reintroduce a policy violation.
+    -->
+    <uses-permission
+        android:name="android.permission.READ_MEDIA_IMAGES"
+        tools:node="remove" />
+    <uses-permission
+        android:name="android.permission.READ_MEDIA_VIDEO"
+        tools:node="remove" />
+    <uses-permission
+        android:name="android.permission.READ_MEDIA_AUDIO"
+        tools:node="remove" />
 
-<!--    &lt;!&ndash; If your app needs location of photos (optional) &ndash;&gt;-->
-<!--    <uses-permission android:name="android.permission.ACCESS_MEDIA_LOCATION"/>-->
     <application android:label="Happy Wedz"
         android:name="${applicationName}"
-        android:icon="@mipmap/ic_launcher"
-        android:requestLegacyExternalStorage="true">
+        android:icon="@mipmap/ic_launcher">
         <activity android:name=".MainActivity"
             android:exported="true"
             android:launchMode="singleTop"
@@ -51,6 +69,29 @@
         <intent>
             <action android:name="android.intent.action.PROCESS_TEXT"/>
             <data android:mimeType="text/plain"/>
+        </intent>
+        <!--
+          Package visibility (Android 11+ / targetSdk 30+): without these,
+          canLaunchUrl() returns false and launchUrl() cannot resolve a
+          handler, so external links silently do nothing.
+        -->
+        <intent>
+            <action android:name="android.intent.action.VIEW"/>
+            <data android:scheme="https"/>
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW"/>
+            <data android:scheme="http"/>
+        </intent>
+        <!-- Flight results "Share by → Email" opens a mailto: link. -->
+        <intent>
+            <action android:name="android.intent.action.SENDTO"/>
+            <data android:scheme="mailto"/>
+        </intent>
+        <!-- Play Store deep link for the vendor app. -->
+        <intent>
+            <action android:name="android.intent.action.VIEW"/>
+            <data android:scheme="market"/>
         </intent>
     </queries>
 </manifest>

@@ -10,13 +10,16 @@ import 'package:url_launcher/url_launcher.dart';
 import 'dart:convert';
 import 'package:carousel_slider/carousel_slider.dart';
 import '../ClaimBusiness.dart';
+import '../authservice.dart';
 import '../Review.dart';
-import '../shaadi_ai/ui/shaadi_ai_screen.dart';
+import '../ai_chat_screen/ai_chat_screen.dart';
 import '../chat_page_new.dart';
 import 'request_pricing_sheet.dart';
 import 'master_facilities_section.dart';
 import '../core/core.dart';
 import 'package:happy_wedz/core/config/api_config.dart';
+import '../core/services/response_cache.dart';
+import '../core/services/vendor_visibility.dart';
 
 // Final VendorServicesScreen — pagination, grid/list toggle, search, filters,
 // wishlist toggle, phone/WhatsApp/message actions, safe image handling.
@@ -32,10 +35,21 @@ class VendorServicesScreen extends StatefulWidget {
   /// same scope instead of resetting to every city.
   final String? initialCity;
 
+  /// The vendor type ("Venues", "Photographers" …) — the web's `vendorType`
+  /// filter. With it the list is exact and several times faster than the
+  /// loose `subCategory` text match on its own.
+  final String? vendorType;
+
+  /// False lists the whole [vendorType] ("View all Venues"), with
+  /// [subcategoryName] as the title only.
+  final bool filterBySubcategory;
+
   const VendorServicesScreen({
     super.key,
     required this.subcategoryName,
     this.initialCity,
+    this.vendorType,
+    this.filterBySubcategory = true,
   });
 
   @override
@@ -51,6 +65,20 @@ class _VendorServicesScreenState extends State<VendorServicesScreen> {
   // Pagination
   int currentPage = 1;
   int totalPages = 1;
+
+  /// Server-side page size: the list used to download every vendor in the
+  /// category at once (`limit=5000` — 62 MB and ~30 s for photographers).
+  static const int _pageSize = 12;
+
+  /// Upper end of the price slider; a max at the cap means "no max".
+  static const double _priceCap = 200000;
+
+  /// Matches `pagination.total`, for the result count.
+  int _total = 0;
+
+  /// Bumped per fresh load, so a slow answer for an old search/filter set
+  /// cannot overwrite the current one.
+  int _generation = 0;
   bool isLoading = true;
   bool isLoadingMore = false;
   bool hasMore = true;
@@ -68,7 +96,10 @@ class _VendorServicesScreenState extends State<VendorServicesScreen> {
   final TextEditingController searchController = TextEditingController();
   String filterCity = '';
   double filterMinPrice = 0;
-  double filterMaxPrice = 100000;
+  // double filterMaxPrice = 100000;
+  // The slider and Reset both use the cap; starting at 1 lakh silently hid
+  // every vendor priced above it and lit the filter badge on open.
+  double filterMaxPrice = _priceCap;
   double filterMinRating = 0;
   String selectedCity = "";
   double minPrice = 0;
@@ -89,6 +120,9 @@ class _VendorServicesScreenState extends State<VendorServicesScreen> {
     selectedCity = widget.initialCity ?? '';
     filterCity = selectedCity;
     _loadCurrentUser();
+    // Pages load as the list nears its end (the listener existed but was
+    // never attached, since everything was fetched up front).
+    setupPaginationListener();
     fetchAllServices();
   }
 
@@ -104,54 +138,164 @@ class _VendorServicesScreenState extends State<VendorServicesScreen> {
   // API — unchanged endpoints and parsing
   // ---------------------------------------------------------------------------
 
+  /// The `/vendor-services` page with every filter applied on the server —
+  /// the web's `useInfiniteScroll` query.
+  Uri _pageUri(int page) {
+    final search = searchController.text.trim();
+    return Uri.parse('${ApiConfig.apiBase}/vendor-services').replace(
+      queryParameters: {
+        if ((widget.vendorType ?? '').isNotEmpty) 'vendorType': widget.vendorType!,
+        if (widget.filterBySubcategory && widget.subcategoryName.isNotEmpty)
+          'subCategory': widget.subcategoryName,
+        if (filterCity.isNotEmpty) 'city': filterCity,
+        if (search.isNotEmpty) 'search': search,
+        if (filterMinPrice > 0) 'minPrice': filterMinPrice.toInt().toString(),
+        if (filterMaxPrice < _priceCap)
+          'maxPrice': filterMaxPrice.toInt().toString(),
+        if (filterMinRating > 0) 'minRating': filterMinRating.toString(),
+        'page': '$page',
+        'limit': '$_pageSize',
+      },
+    );
+  }
+
+  /// The rows of a `/vendor-services` body, minus any listing the API marks
+  /// `status: "hide"`.
+  static List<dynamic> _rowsOf(dynamic decoded) {
+    final raw = decoded is Map ? decoded['data'] : null;
+    if (raw is List) return visibleVendors(raw);
+    if (raw is Map) return isHiddenVendor(raw) ? const [] : [raw];
+    return const [];
+  }
+
+  /// The result count shown above the list: published listings actually on
+  /// screen, suffixed with `+` while more pages are still to load.
+  String get _resultLabel {
+    final int shown = services.length;
+    if (shown == 1 && !hasMore) return '1 result';
+    return '$shown${hasMore ? '+' : ''} results';
+  }
+
+  void _readPagination(dynamic decoded) {
+    final pagination = decoded is Map ? decoded['pagination'] : null;
+    if (pagination is! Map) {
+      hasMore = false;
+      return;
+    }
+    totalPages = int.tryParse('${pagination['totalPages']}') ?? 1;
+    _total = int.tryParse('${pagination['total']}') ?? _total;
+    hasMore = currentPage < totalPages;
+  }
+
+  /// Loads page 1 for the current filters. The last good first page for the
+  /// same query shows at once, then the fresh one replaces it.
   Future<void> fetchAllServices() async {
+    final generation = ++_generation;
+    final url = _pageUri(1);
     setState(() {
       isLoading = true;
       _loadError = null;
-      allServices.clear();
-      services.clear();
+      currentPage = 1;
+      hasMore = false;
     });
 
+    final cached = await ResponseCache.read(url.toString());
+    if (!mounted || generation != _generation) return;
+    if (cached != null) {
+      try {
+        final decoded = json.decode(cached);
+        setState(() {
+          allServices
+            ..clear()
+            ..addAll(_rowsOf(decoded));
+          services = List<dynamic>.from(allServices);
+          _readPagination(decoded);
+          isLoading = allServices.isEmpty;
+        });
+      } catch (_) {}
+    }
+
     try {
-      final sub = Uri.encodeComponent(widget.subcategoryName.toLowerCase());
-
-      final url = Uri.parse(
-        "${ApiConfig.apiBase}/vendor-services?subCategory=$sub&limit=5000",
-      );
-
-      final response = await http.get(url);
+      final response = await http
+          .get(url, headers: {"Accept": "application/json"})
+          .timeout(const Duration(seconds: 30));
+      if (!mounted || generation != _generation) return;
 
       if (response.statusCode == 200) {
-        final data = json.decode(response.body);
-        final raw = data["data"];
-
-        List<dynamic> list = [];
-
-        if (raw is List) {
-          list = raw;
-        } else if (raw is Map<String, dynamic>) {
-          list = [raw];
-        }
-
-        if (!mounted) return;
+        final decoded = json.decode(response.body);
         setState(() {
-          allServices.addAll(list);
+          allServices
+            ..clear()
+            ..addAll(_rowsOf(decoded));
+          services = List<dynamic>.from(allServices);
+          currentPage = 1;
+          _readPagination(decoded);
         });
-
-        _applyFiltersAndSearch();
-      } else {
-        if (!mounted) return;
+        unawaited(ResponseCache.write(url.toString(), response.body));
+      } else if (allServices.isEmpty) {
         setState(() => _loadError = 'HTTP ${response.statusCode}');
       }
     } catch (e) {
-      debugPrint("Error loading ALL services: $e");
-      if (!mounted) return;
-      setState(() => _loadError = e);
+      debugPrint("Error loading services: $e");
+      if (!mounted || generation != _generation) return;
+      // Keep a cached page on screen; only an empty list shows the error.
+      if (allServices.isEmpty) setState(() => _loadError = e);
     }
 
-    if (!mounted) return;
+    if (!mounted || generation != _generation) return;
     setState(() => isLoading = false);
   }
+
+  // Previous loader, kept for reference: fetched the whole category in one
+  // request and filtered on the phone.
+  // Future<void> fetchAllServices() async {
+  //   setState(() {
+  //     isLoading = true;
+  //     _loadError = null;
+  //     allServices.clear();
+  //     services.clear();
+  //   });
+  //
+  //   try {
+  //     final sub = Uri.encodeComponent(widget.subcategoryName.toLowerCase());
+  //
+  //     final url = Uri.parse(
+  //       "${ApiConfig.apiBase}/vendor-services?subCategory=$sub&limit=5000",
+  //     );
+  //
+  //     final response = await http.get(url);
+  //
+  //     if (response.statusCode == 200) {
+  //       final data = json.decode(response.body);
+  //       final raw = data["data"];
+  //
+  //       List<dynamic> list = [];
+  //
+  //       if (raw is List) {
+  //         list = raw;
+  //       } else if (raw is Map<String, dynamic>) {
+  //         list = [raw];
+  //       }
+  //
+  //       if (!mounted) return;
+  //       setState(() {
+  //         allServices.addAll(list);
+  //       });
+  //
+  //       _applyFiltersAndSearch();
+  //     } else {
+  //       if (!mounted) return;
+  //       setState(() => _loadError = 'HTTP ${response.statusCode}');
+  //     }
+  //   } catch (e) {
+  //     debugPrint("Error loading ALL services: $e");
+  //     if (!mounted) return;
+  //     setState(() => _loadError = e);
+  //   }
+  //
+  //   if (!mounted) return;
+  //   setState(() => isLoading = false);
+  // }
 
   void setupPaginationListener() {
     _scrollController.addListener(() {
@@ -189,7 +333,7 @@ class _VendorServicesScreenState extends State<VendorServicesScreen> {
     queryParams["maxPrice"] = maxPrice.toInt().toString();
     queryParams["minRating"] = selectedRating.toString();
 
-    final uri = Uri.https("api.happywedz.com", "/vendor-services", queryParams);
+    final uri = Uri.parse('${ApiConfig.apiBase}/vendor-services').replace(queryParameters: queryParams);
 
     try {
       final res = await http.get(uri);
@@ -198,7 +342,7 @@ class _VendorServicesScreenState extends State<VendorServicesScreen> {
         final data = jsonDecode(res.body);
         if (!mounted) return;
         setState(() {
-          vendorList = data["data"];
+          vendorList = visibleVendors(data["data"]);
         });
       }
     } catch (e) {
@@ -209,54 +353,28 @@ class _VendorServicesScreenState extends State<VendorServicesScreen> {
     setState(() => isLoading = false);
   }
 
+  /// The next page for the same filters, as the list nears its end.
   Future<void> fetchMoreServices() async {
-    if (!hasMore) return;
+    if (!hasMore || isLoadingMore || isLoading) return;
+    final generation = _generation;
+    final page = currentPage + 1;
 
     setState(() => isLoadingMore = true);
 
     try {
-      currentPage++;
-
-      final encodedSubcategory = Uri.encodeComponent(
-        widget.subcategoryName.toLowerCase(),
-      );
-
-      final url = Uri.parse(
-        "${ApiConfig.apiBase}/vendor-services?subCategory=$encodedSubcategory&page=$currentPage&limit=9",
-      );
-
-      final response = await http.get(
-        url,
-        headers: {"Accept": "application/json"},
-      );
+      final response = await http
+          .get(_pageUri(page), headers: {"Accept": "application/json"})
+          .timeout(const Duration(seconds: 30));
+      if (!mounted || generation != _generation) return;
 
       if (response.statusCode == 200) {
-        final data = json.decode(response.body) as Map<String, dynamic>;
-        final rawData = data['data'];
-
-        List<dynamic> list = [];
-
-        if (rawData is List) {
-          list = rawData;
-        } else if (rawData is Map<String, dynamic>) {
-          list = [rawData]; // wrap single object into a list
-        } else {
-          list = []; // null or unexpected format
-        }
-
-        final pagination = data['pagination'] ?? {};
-
-        totalPages = (pagination['totalPages'] ?? 1) is int
-            ? pagination['totalPages']
-            : int.tryParse('${pagination['totalPages']}') ?? totalPages;
-        hasMore = currentPage < totalPages;
-
-        if (!mounted) return;
+        final decoded = json.decode(response.body);
         setState(() {
-          allServices.addAll(list);
+          currentPage = page;
+          allServices.addAll(_rowsOf(decoded));
+          services = List<dynamic>.from(allServices);
+          _readPagination(decoded);
         });
-
-        _applyFiltersAndSearch();
       } else {
         debugPrint('More API error ${response.statusCode}');
       }
@@ -265,9 +383,70 @@ class _VendorServicesScreenState extends State<VendorServicesScreen> {
       debugPrint('$st');
     }
 
-    if (!mounted) return;
+    if (!mounted || generation != _generation) return;
     setState(() => isLoadingMore = false);
   }
+
+  // Previous next-page loader, kept for reference:
+  // Future<void> fetchMoreServices() async {
+  //   if (!hasMore) return;
+  //
+  //   setState(() => isLoadingMore = true);
+  //
+  //   try {
+  //     currentPage++;
+  //
+  //     final encodedSubcategory = Uri.encodeComponent(
+  //       widget.subcategoryName.toLowerCase(),
+  //     );
+  //
+  //     final url = Uri.parse(
+  //       "${ApiConfig.apiBase}/vendor-services?subCategory=$encodedSubcategory&page=$currentPage&limit=9",
+  //     );
+  //
+  //     final response = await http.get(
+  //       url,
+  //       headers: {"Accept": "application/json"},
+  //     );
+  //
+  //     if (response.statusCode == 200) {
+  //       final data = json.decode(response.body) as Map<String, dynamic>;
+  //       final rawData = data['data'];
+  //
+  //       List<dynamic> list = [];
+  //
+  //       if (rawData is List) {
+  //         list = rawData;
+  //       } else if (rawData is Map<String, dynamic>) {
+  //         list = [rawData]; // wrap single object into a list
+  //       } else {
+  //         list = []; // null or unexpected format
+  //       }
+  //
+  //       final pagination = data['pagination'] ?? {};
+  //
+  //       totalPages = (pagination['totalPages'] ?? 1) is int
+  //           ? pagination['totalPages']
+  //           : int.tryParse('${pagination['totalPages']}') ?? totalPages;
+  //       hasMore = currentPage < totalPages;
+  //
+  //       if (!mounted) return;
+  //       setState(() {
+  //         allServices.addAll(list);
+  //       });
+  //
+  //       _applyFiltersAndSearch();
+  //     } else {
+  //       debugPrint('More API error ${response.statusCode}');
+  //     }
+  //   } catch (e, st) {
+  //     debugPrint('fetchMoreServices error $e');
+  //     debugPrint('$st');
+  //   }
+  //
+  //   if (!mounted) return;
+  //   setState(() => isLoadingMore = false);
+  // }
 
   Future<void> applyFilters() async {
     setState(() {
@@ -277,10 +456,17 @@ class _VendorServicesScreenState extends State<VendorServicesScreen> {
       filterMinRating = selectedRating;
     });
 
-    _applyFiltersAndSearch(); // local filtering
+    // _applyFiltersAndSearch(); // local filtering
+    fetchAllServices(); // the server filters now
   }
 
-  void _applyFiltersAndSearch() {
+  /// Filters and search now run on the server, over every vendor rather than
+  /// just the ones downloaded: this reloads page 1 for the current filters.
+  void _applyFiltersAndSearch() => fetchAllServices();
+
+  // Previous on-device filter, kept for reference:
+  // ignore: unused_element
+  void _applyFiltersLocally() {
     final q = searchController.text.trim().toLowerCase();
 
     final filtered = allServices.where((service) {
@@ -330,7 +516,8 @@ class _VendorServicesScreenState extends State<VendorServicesScreen> {
   /// Debounced entry point used by the search field.
   void _onSearchChanged(String _) {
     _searchDebounce?.cancel();
-    _searchDebounce = Timer(const Duration(milliseconds: 220), () {
+    // Each search is a request now, so wait for a pause in typing.
+    _searchDebounce = Timer(const Duration(milliseconds: 400), () {
       if (mounted) _applyFiltersAndSearch();
     });
   }
@@ -386,6 +573,11 @@ class _VendorServicesScreenState extends State<VendorServicesScreen> {
           }
         });
         AppSnackbar.error(context, 'Session expired. Please log in again.');
+        // AUDIT FIX: this only showed a message and reverted the optimistic
+        // toggle — the expired token stayed in storage, so every subsequent
+        // authenticated action kept silently failing the same way instead of
+        // returning the user to login.
+        AuthSession.instance.signOut();
       }
     } catch (e) {
       debugPrint('wishlist api error $e');
@@ -455,7 +647,7 @@ class _VendorServicesScreenState extends State<VendorServicesScreen> {
       final data = json.decode(response.body);
       if (!mounted) return;
       setState(() {
-        vendorList = data['data']; // Adjust based on API response
+        vendorList = visibleVendors(data['data']); // hidden rows removed
       });
     } else {
       debugPrint("Error fetching vendors: ${response.statusCode}");
@@ -723,7 +915,7 @@ class _VendorServicesScreenState extends State<VendorServicesScreen> {
             onTap: () => Navigator.push(
               context,
               AnimatedPageRoute(
-                page: const ShaadiAiScreen(),
+                page: const AiChatScreen(),
                 style: PageTransitionStyle.slideUp,
               ),
             ),
@@ -760,9 +952,21 @@ class _VendorServicesScreenState extends State<VendorServicesScreen> {
           if (!isLoading)
             Expanded(
               child: Text(
-                services.length == 1
-                    ? '1 result'
-                    : '${services.length} results',
+                // services.length == 1
+                //     ? '1 result'
+                //     : '${services.length} results',
+                // Previously the server's total, not just the pages loaded so
+                // far:
+                // (_total > services.length ? _total : services.length) == 1
+                //     ? '1 result'
+                //     : '${_total > services.length ? _total : services.length} results',
+                // That total comes from `pagination.total`, which counts the
+                // `status: "hide"` listings this screen drops — so it promised
+                // more vendors than the list could ever show. Only rendered
+                // rows are counted now. The published total is not something
+                // the API reports, so while pages remain the count is an
+                // honest "N+" rather than a guess.
+                _resultLabel,
                 style: AppText.labelSm,
               ),
             )
@@ -1796,6 +2000,11 @@ class _VendorDetailsScreenState extends State<VendorDetailsScreen>
   bool isPageLoading = false;
   dynamic fetchedService;
 
+  /// Set when the listing this screen was opened for turns out to be hidden
+  /// (`status: "hide"`), so the screen renders "no longer available" rather
+  /// than the stale row it was handed.
+  bool _isUnavailable = false;
+
   // Reviews
   bool isReviewsLoading = false;
   bool reviewsError = false;
@@ -1858,12 +2067,23 @@ class _VendorDetailsScreenState extends State<VendorDetailsScreen>
       if (response.statusCode == 200) {
         final bodyData = jsonDecode(response.body);
         if (bodyData is Map) {
-          setState(() {
-            fetchedService = bodyData;
-          });
-          // Re-trigger review and claim check with the full fetched data
-          fetchReviewsFromApi();
-          checkClaimStatus();
+          // A listing can be taken down after the row was handed to this
+          // screen (a home rail cached hours ago, a wishlist entry, a shared
+          // link). The server still serves it by id, so the check happens
+          // here: show the unavailable state instead of the vendor.
+          if (isHiddenVendor(bodyData)) {
+            setState(() {
+              _isUnavailable = true;
+              fetchedService = null;
+            });
+          } else {
+            setState(() {
+              fetchedService = bodyData;
+            });
+            // Re-trigger review and claim check with the full fetched data
+            fetchReviewsFromApi();
+            checkClaimStatus();
+          }
         }
       }
     } catch (e) {
@@ -1933,7 +2153,13 @@ class _VendorDetailsScreenState extends State<VendorDetailsScreen>
       }
     }
 
-    if (foundService != null) {
+    if (foundService != null && isHiddenVendor(foundService)) {
+      setState(() {
+        _isUnavailable = true;
+        fetchedService = null;
+        isPageLoading = false;
+      });
+    } else if (foundService != null) {
       setState(() {
         fetchedService = foundService;
         isPageLoading = false;
@@ -2003,7 +2229,17 @@ class _VendorDetailsScreenState extends State<VendorDetailsScreen>
     return url;
   }
 
-  List<String> extractImages(dynamic media, dynamic vendor, dynamic attributes, bool imageExists) {
+  // AUDIT FIX: this used to only run when `service.image_exists` was truthy,
+  // so a listing whose backend flag was false hid its real uploaded photos
+  // entirely (confirmed live: a vendor-uploaded listing with two valid
+  // `media` URLs and `image_exists: false` fell straight through to the
+  // vendor's profile-picture fallback below). `NetworkImageWidget` already
+  // renders its own broken-image state per thumbnail, so there is no need to
+  // gate the whole gallery on a flag that does not reliably track whether
+  // the URLs actually resolve — every media/portfolio URL is attempted now,
+  // and a genuinely broken one just shows its own error tile instead of
+  // nothing.
+  List<String> extractImages(dynamic media, dynamic vendor, dynamic attributes) {
     final Set<String> images = {};
 
     void add(String? url) {
@@ -2014,34 +2250,32 @@ class _VendorDetailsScreenState extends State<VendorDetailsScreen>
       }
     }
 
-    if (imageExists) {
-      // media as List
-      if (media is List) {
-        for (final item in media) {
-          if (item is String) {
-            add(item);
-          } else if (item is Map) {
-            add(item['original_url']);
-            add(item['url']);
-            add(item['thumb']);
-          }
+    // media as List
+    if (media is List) {
+      for (final item in media) {
+        if (item is String) {
+          add(item);
+        } else if (item is Map) {
+          add(item['original_url']);
+          add(item['url']);
+          add(item['thumb']);
         }
       }
+    }
 
-      // media as Map
-      if (media is Map) {
-        add(media['original_url']);
-        add(media['url']);
-        add(media['coverImage']);
-      }
+    // media as Map
+    if (media is Map) {
+      add(media['original_url']);
+      add(media['url']);
+      add(media['coverImage']);
+    }
 
-      // portfolio fallback from attributes
-      if (images.isEmpty && attributes is Map) {
-        final portfolio = attributes['Portfolio'] ?? attributes['portfolio_urls'] ?? attributes['portfolio'] ?? '';
-        if (portfolio is String && portfolio.isNotEmpty) {
-          for (final item in portfolio.split('|')) {
-            add(item);
-          }
+    // portfolio fallback from attributes
+    if (images.isEmpty && attributes is Map) {
+      final portfolio = attributes['Portfolio'] ?? attributes['portfolio_urls'] ?? attributes['portfolio'] ?? '';
+      if (portfolio is String && portfolio.isNotEmpty) {
+        for (final item in portfolio.split('|')) {
+          add(item);
         }
       }
     }
@@ -2059,6 +2293,70 @@ class _VendorDetailsScreenState extends State<VendorDetailsScreen>
     }
 
     return images.toList();
+  }
+
+  /// `attributes.video` (list, pipe-separated string, or list of
+  /// `{url: ...}` maps — the three shapes seen across categories) → a flat
+  /// list of external video links (Pexels/YouTube/Vimeo/direct file). These
+  /// are opened externally rather than played inline since most vendor
+  /// listings link to a hosting page, not a raw video file.
+  List<String> extractVideos(Map attributes) {
+    final Set<String> videos = {};
+
+    void add(String? url) {
+      if (url == null) return;
+      final u = url.trim();
+      if (u.isEmpty) return;
+      videos.add(normalizeUrl(u));
+    }
+
+    final raw = attributes['video'] ?? attributes['videos'] ?? attributes['Video'];
+    if (raw is List) {
+      for (final item in raw) {
+        if (item is String) {
+          add(item);
+        } else if (item is Map) {
+          add((item['url'] ?? item['link'])?.toString());
+        }
+      }
+    } else if (raw is String && raw.isNotEmpty) {
+      for (final part in raw.split('|')) {
+        add(part);
+      }
+    }
+
+    return videos.toList();
+  }
+
+  /// Active, non-expired entries from `attributes.deals` (promo codes a
+  /// vendor has published — `code`, `title`, `value`/`type`, validity dates).
+  List<Map<String, dynamic>> extractDeals(Map attributes) {
+    final raw = attributes['deals'];
+    if (raw is! List) return [];
+
+    final now = DateTime.now();
+    return raw.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).where((deal) {
+      if (deal['active'] == false || deal['active'] == 'false') return false;
+      final endRaw = deal['endDate']?.toString();
+      if (endRaw != null && endRaw.isNotEmpty) {
+        final end = DateTime.tryParse(endRaw);
+        if (end != null && end.isBefore(now)) return false;
+      }
+      return true;
+    }).toList();
+  }
+
+  Future<void> _launchExternal(String url) async {
+    final trimmed = url.trim();
+    if (trimmed.isEmpty) return;
+    final normalized = trimmed.startsWith('http') ? trimmed : 'https://$trimmed';
+    final uri = Uri.tryParse(normalized);
+    if (uri == null) return;
+    if (await canLaunchUrl(uri)) {
+      await launchUrl(uri, mode: LaunchMode.externalApplication);
+    } else if (mounted) {
+      AppSnackbar.error(context, "We couldn't open that link.");
+    }
   }
 
   List<Map<String, String>> parseArea(String areaRaw) {
@@ -2091,6 +2389,144 @@ class _VendorDetailsScreenState extends State<VendorDetailsScreen>
     if (value is String) return value.trim().isNotEmpty;
     if (value is num) return value > 0;
     return true;
+  }
+
+  /// `menu.items` comes back as a list containing one comma-separated string
+  /// (e.g. `["Paneer Butter Masala, Dal Makhani, ..."]`), not one entry per
+  /// dish — split it out so each dish becomes its own chip.
+  List<String> _menuItems(Map<String, dynamic> menu) {
+    final raw = menu['items'];
+    if (raw is! List) return [];
+    final items = <String>[];
+    for (final entry in raw) {
+      if (entry is! String) continue;
+      items.addAll(
+        entry.split(',').map((s) => s.trim()).where((s) => s.isNotEmpty),
+      );
+    }
+    return items;
+  }
+
+  bool _isVegMenuType(String type) {
+    final t = type.toLowerCase();
+    return t.contains('veg') && !t.contains('non');
+  }
+
+  /// One "Vegetarian Menu" / "Non-Vegetarian Menu" card: coloured title,
+  /// starting price, description, then every dish as its own chip.
+  Widget _buildMenuCard(Map<String, dynamic> menu) {
+    final type = (menu['type'] ?? '').toString();
+    final isVeg = _isVegMenuType(type);
+    final color = isVeg ? AppColors.successDark : AppColors.error;
+    final title = (menu['title'] ?? '').toString().isNotEmpty
+        ? menu['title'].toString()
+        : (isVeg ? 'Vegetarian Menu' : 'Non-Vegetarian Menu');
+    final subtitle = isVeg ? 'Pure Veg Options' : 'Includes Non-Veg Specialties';
+    final description = (menu['description'] ?? '').toString();
+    final price = (menu['price'] ?? '').toString();
+    final items = _menuItems(menu);
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: AppSpacing.md),
+      padding: const EdgeInsets.all(AppSpacing.md),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: AppRadii.rLg,
+        border: Border.all(color: color.withValues(alpha: 0.25)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Container(
+                width: 10,
+                height: 10,
+                margin: const EdgeInsets.only(top: 5, right: AppSpacing.sm),
+                decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+              ),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      title,
+                      style: AppText.bodyStrong.copyWith(color: color),
+                    ),
+                    Text(subtitle, style: AppText.caption),
+                  ],
+                ),
+              ),
+              if (_hasValue(price)) ...[
+                const SizedBox(width: AppSpacing.sm),
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text('Starting From', style: AppText.caption),
+                    Text(
+                      '₹$price / plate',
+                      style: AppText.bodyStrong.copyWith(
+                        color: color,
+                        fontSize: 16,
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ],
+          ),
+          if (_hasValue(description)) ...[
+            const SizedBox(height: AppSpacing.sm),
+            const Divider(height: 1, color: AppColors.divider),
+            const SizedBox(height: AppSpacing.sm),
+            Text(
+              description,
+              style: AppText.bodySm.copyWith(color: AppColors.textSecondary),
+            ),
+          ],
+          if (items.isNotEmpty) ...[
+            const SizedBox(height: AppSpacing.md),
+            Text(
+              'MENU INCLUSIONS (${items.length} ITEM${items.length == 1 ? '' : 'S'})',
+              style: AppText.labelSm.copyWith(
+                fontWeight: FontWeight.w700,
+                letterSpacing: 0.4,
+              ),
+            ),
+            const SizedBox(height: AppSpacing.sm),
+            Wrap(
+              spacing: AppSpacing.xs,
+              runSpacing: AppSpacing.xs,
+              children: [
+                for (final item in items)
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: AppSpacing.sm,
+                      vertical: 6,
+                    ),
+                    decoration: BoxDecoration(
+                      color: color.withValues(alpha: 0.08),
+                      borderRadius: AppRadii.rPill,
+                      border: Border.all(color: color.withValues(alpha: 0.3)),
+                    ),
+                    child: Text(
+                      '✓ $item',
+                      style: AppText.caption.copyWith(
+                        color: color,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ],
+        ],
+      ),
+    );
   }
 
   Future<void> _call(String phone) async {
@@ -2451,6 +2887,11 @@ class _VendorDetailsScreenState extends State<VendorDetailsScreen>
               ? 'Session expired. Please log in again.'
               : "We couldn't update your wishlist. Please try again.",
         );
+        // AUDIT FIX: same expired-token gap as the other wishlist call above —
+        // force sign-out so the stale token can't keep failing silently.
+        if (res.statusCode == 401) {
+          AuthSession.instance.signOut();
+        }
       }
     } catch (e) {
       debugPrint("Wishlist API error: $e");
@@ -2568,6 +3009,26 @@ class _VendorDetailsScreenState extends State<VendorDetailsScreen>
       );
     }
 
+    // Either the fetch came back hidden, or this screen was pushed straight
+    // from a row that is hidden and no fetch corrected it.
+    if (_isUnavailable || isHiddenVendor(fetchedService ?? widget.service)) {
+      return Scaffold(
+        backgroundColor: AppColors.background,
+        appBar: AppBar(backgroundColor: AppColors.background, elevation: 0),
+        body: SafeArea(
+          child: EmptyState(
+            icon: Icons.storefront_outlined,
+            title: 'Listing not available',
+            message:
+                'This vendor is no longer listed on HappyWedz. Browse other '
+                'vendors instead.',
+            actionLabel: 'Go back',
+            onAction: () => Navigator.of(context).maybePop(),
+          ),
+        ),
+      );
+    }
+
     final service = fetchedService ?? widget.service ?? <String, dynamic>{};
     final String vendorServiceId = (service['id'] ?? '').toString();
 
@@ -2585,9 +3046,7 @@ class _VendorDetailsScreenState extends State<VendorDetailsScreen>
     //   }
     // }
     // if (images.isEmpty) images.add('https://via.placeholder.com/1200x700?text=No+Image');
-    final rawImageExists = service['image_exists'] ?? attributes['image_exists'];
-    final bool imageExists = rawImageExists != false && rawImageExists != 'false';
-    final List<String> images = extractImages(service['media'], vendor, attributes, imageExists);
+    final List<String> images = extractImages(service['media'], vendor, attributes);
     debugPrint("IMAGES COUNT: ${images.length}");
     images.forEach(print);
 
@@ -2609,6 +3068,19 @@ class _VendorDetailsScreenState extends State<VendorDetailsScreen>
     final String aboutRaw = (attributes['about_us'] ?? attributes['Aboutus'] ?? '').toString();
     final String about = aboutRaw.replaceAll(r'\n', '').replaceAll(r'\"', '"').replaceAll(r'\\', '').trim();
     final String phone = (vendor['phone'] ?? attributes['Phone'] ?? '').toString();
+    final String email = (attributes['Email'] ?? attributes['email'] ?? vendor['email'] ?? '').toString();
+    final String website = (attributes['website'] ?? attributes['Website'] ?? vendor['website'] ?? '').toString();
+    final List<String> videos = extractVideos(attributes);
+    final List<Map<String, dynamic>> deals = extractDeals(attributes);
+    final socialLinks = <MapEntry<IconData, String>>[
+      if (_hasValue(vendor['facebook_link'])) MapEntry(Icons.facebook_rounded, vendor['facebook_link'].toString()),
+      if (_hasValue(vendor['instagram_link'])) MapEntry(Icons.camera_alt_rounded, vendor['instagram_link'].toString()),
+      if (_hasValue(vendor['twitter_link'])) MapEntry(Icons.alternate_email_rounded, vendor['twitter_link'].toString()),
+      if (_hasValue(vendor['pinterest_link'])) MapEntry(Icons.push_pin_rounded, vendor['pinterest_link'].toString()),
+      if (_hasValue(vendor['linkedin_link'])) MapEntry(Icons.business_center_rounded, vendor['linkedin_link'].toString()),
+      if (_hasValue(vendor['youtube_link'])) MapEntry(Icons.smart_display_rounded, vendor['youtube_link'].toString()),
+      if (_hasValue(vendor['threads_link'])) MapEntry(Icons.tag_rounded, vendor['threads_link'].toString()),
+    ];
 
     debugPrint("Vendor ID: $vendorId");
     debugPrint("Vendor Subcategory ID: $vendorSubcategoryId");
@@ -2618,6 +3090,18 @@ class _VendorDetailsScreenState extends State<VendorDetailsScreen>
 
     final String vegPrice = (attributes['veg_price'] ?? '').toString();
     final String nonVegPrice = (attributes['non_veg_price'] ?? '').toString();
+
+    // Structured per-menu breakdown (`attributes.menus`) — richer than the
+    // flat veg/non-veg price above (title, description, item list per menu).
+    // Only some categories/vendors have filled this in yet, so the flat
+    // Pricing block above stays as the fallback when it's empty.
+    final rawMenus = attributes['menus'];
+    final List<Map<String, dynamic>> foodMenus = rawMenus is List
+        ? rawMenus
+              .whereType<Map>()
+              .map((m) => Map<String, dynamic>.from(m))
+              .toList()
+        : [];
 
     final seatingList = parseArea((attributes['area'] ?? ''));
 
@@ -3158,8 +3642,24 @@ class _VendorDetailsScreenState extends State<VendorDetailsScreen>
                           ),
                         ),
 
-                        // --- Pricing ---
-                        if (_hasValue(vegPrice) || _hasValue(nonVegPrice)) ...[
+                        // --- Food & Catering Menus (structured, richer than
+                        // the flat veg/non-veg price rows) ---
+                        if (foodMenus.isNotEmpty) ...[
+                          const SizedBox(height: AppSpacing.xxl),
+                          SectionHeader(
+                            title: 'Food & Catering Menus',
+                            subtitle: 'Prices per plate / guest',
+                            accent: true,
+                            padding: EdgeInsets.zero,
+                          ),
+                          const SizedBox(height: AppSpacing.md),
+                          for (final menu in foodMenus) _buildMenuCard(menu),
+                        ],
+
+                        // --- Pricing (fallback when there's no structured
+                        // menu breakdown yet) ---
+                        if (foodMenus.isEmpty &&
+                            (_hasValue(vegPrice) || _hasValue(nonVegPrice))) ...[
                           const SizedBox(height: AppSpacing.xxl),
                           SectionHeader(
                             title: 'Pricing',
@@ -3280,6 +3780,139 @@ class _VendorDetailsScreenState extends State<VendorDetailsScreen>
                           ),
                         ],
 
+                        // --- Videos ---
+                        if (videos.isNotEmpty) ...[
+                          const SizedBox(height: AppSpacing.xxl),
+                          SectionHeader(
+                            title: 'Videos',
+                            subtitle: '${videos.length} video${videos.length == 1 ? '' : 's'}',
+                            accent: true,
+                            padding: EdgeInsets.zero,
+                          ),
+                          const SizedBox(height: AppSpacing.md),
+                          SizedBox(
+                            height: 96,
+                            child: ListView.separated(
+                              scrollDirection: Axis.horizontal,
+                              itemCount: videos.length,
+                              separatorBuilder: (_, _) =>
+                                  const SizedBox(width: AppSpacing.md),
+                              itemBuilder: (ctx, idx) {
+                                return Pressable(
+                                  onTap: () => _launchExternal(videos[idx]),
+                                  borderRadius: AppRadii.rMd,
+                                  child: Container(
+                                    width: 150,
+                                    height: 96,
+                                    decoration: BoxDecoration(
+                                      color: Colors.black87,
+                                      borderRadius: AppRadii.rMd,
+                                    ),
+                                    child: Column(
+                                      mainAxisAlignment: MainAxisAlignment.center,
+                                      children: [
+                                        const Icon(
+                                          Icons.play_circle_fill_rounded,
+                                          color: Colors.white,
+                                          size: 32,
+                                        ),
+                                        const SizedBox(height: AppSpacing.xs),
+                                        Text(
+                                          'Video ${idx + 1}',
+                                          style: AppText.caption.copyWith(color: Colors.white70),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                );
+                              },
+                            ),
+                          ),
+                        ],
+
+                        // --- Deals & Offers ---
+                        if (deals.isNotEmpty) ...[
+                          const SizedBox(height: AppSpacing.xxl),
+                          SectionHeader(
+                            title: 'Deals & Offers',
+                            accent: true,
+                            padding: EdgeInsets.zero,
+                          ),
+                          const SizedBox(height: AppSpacing.md),
+                          for (var i = 0; i < deals.length; i++)
+                            Padding(
+                              padding: EdgeInsets.only(
+                                bottom: i == deals.length - 1 ? 0 : AppSpacing.md,
+                              ),
+                              child: AppCard.outlined(
+                                child: Row(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: AppSpacing.sm,
+                                        vertical: AppSpacing.xs,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: AppColors.pinkSurface,
+                                        borderRadius: AppRadii.rSm,
+                                      ),
+                                      child: Text(
+                                        deals[i]['type'] == 'percentage'
+                                            ? '${deals[i]['value']}% OFF'
+                                            : '₹${deals[i]['value']} OFF',
+                                        style: AppText.labelSm.copyWith(
+                                          color: AppColors.primary,
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(width: AppSpacing.md),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          if (_hasValue(deals[i]['title']))
+                                            Text(
+                                              '${deals[i]['title']}',
+                                              style: AppText.bodyStrong,
+                                            ),
+                                          if (_hasValue(deals[i]['description']))
+                                            Padding(
+                                              padding: const EdgeInsets.only(top: 2),
+                                              child: Text(
+                                                '${deals[i]['description']}',
+                                                style: AppText.caption,
+                                              ),
+                                            ),
+                                          if (_hasValue(deals[i]['code']))
+                                            Padding(
+                                              padding: const EdgeInsets.only(top: AppSpacing.xs),
+                                              child: Text(
+                                                'Code: ${deals[i]['code']}',
+                                                style: AppText.bodySm.copyWith(
+                                                  fontWeight: FontWeight.w600,
+                                                ),
+                                              ),
+                                            ),
+                                          if (_hasValue(deals[i]['endDate']))
+                                            Padding(
+                                              padding: const EdgeInsets.only(top: 2),
+                                              child: Text(
+                                                'Valid till ${deals[i]['endDate']}',
+                                                style: AppText.caption,
+                                              ),
+                                            ),
+                                        ],
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                        ],
+
                         // --- About ---
                         if (_hasValue(about)) ...[
                           const SizedBox(height: AppSpacing.xxl),
@@ -3370,6 +4003,59 @@ class _VendorDetailsScreenState extends State<VendorDetailsScreen>
                           ),
                           const SizedBox(height: AppSpacing.md),
                           MasterFacilitiesSection(masterAttrs: masterAttrs),
+                        ],
+
+                        // --- Connect (email, website, social links) ---
+                        if (_hasValue(email) ||
+                            _hasValue(website) ||
+                            socialLinks.isNotEmpty) ...[
+                          const SizedBox(height: AppSpacing.xxl),
+                          SectionHeader(
+                            title: 'Connect',
+                            accent: true,
+                            padding: EdgeInsets.zero,
+                          ),
+                          const SizedBox(height: AppSpacing.md),
+                          Wrap(
+                            spacing: AppSpacing.sm,
+                            runSpacing: AppSpacing.sm,
+                            children: [
+                              if (_hasValue(website))
+                                Pressable(
+                                  onTap: () => _launchExternal(website),
+                                  child: _infoChip(
+                                    'Website',
+                                    Icons.language_rounded,
+                                  ),
+                                ),
+                              if (_hasValue(email))
+                                Pressable(
+                                  onTap: () => launchUrl(Uri(scheme: 'mailto', path: email)),
+                                  child: _infoChip(
+                                    email,
+                                    Icons.email_outlined,
+                                  ),
+                                ),
+                              for (final link in socialLinks)
+                                Pressable(
+                                  onTap: () => _launchExternal(link.value),
+                                  child: Container(
+                                    width: 40,
+                                    height: 40,
+                                    decoration: BoxDecoration(
+                                      color: AppColors.surface,
+                                      shape: BoxShape.circle,
+                                      border: Border.all(color: AppColors.divider),
+                                    ),
+                                    child: Icon(
+                                      link.key,
+                                      size: 18,
+                                      color: AppColors.primary,
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
                         ],
 
                         // --- Reviews ---
