@@ -14,7 +14,7 @@ import 'package:happy_wedz/core/config/api_config.dart';
 import '../core/core.dart';
 import '../WedChecklist/ChecklistScreen.dart';
 import '../Wishlist/Wishlistscreen.dart';
-import '../ai_chat_screen/ai_chat_screen.dart';
+import '../shaadi_ai/ui/shaadi_ai_screen.dart';
 import '../einvite1/einvite.dart';
 import '../ideas.dart';
 import '../main.dart';
@@ -1101,7 +1101,7 @@ class _WeddingHomePageState extends State<WeddingHomePage> {
     setState(() => _isSearching = true);
 
     try {
-      final uri = Uri.https('happywedz.com', '/api/vendor-services', {
+      final uri = Uri.https('api.happywedz.com', '/vendor-services', {
         'page': '1',
         'limit': '$_searchPageSize',
         'search': query,
@@ -1400,7 +1400,7 @@ class _WeddingHomePageState extends State<WeddingHomePage> {
     String? city,
     int limit = _railPageSize,
   }) {
-    return Uri.https('happywedz.com', '/api/vendor-services', {
+    return Uri.https('api.happywedz.com', '/vendor-services', {
       'subCategory': subCategory,
       'page': '1',
       'limit': '$limit',
@@ -1875,7 +1875,7 @@ class _WeddingHomePageState extends State<WeddingHomePage> {
                 Navigator.push(
                   context,
                   AnimatedPageRoute(
-                    page: const AiChatScreen(),
+                    page: const ShaadiAiScreen(),
                     style: PageTransitionStyle.scaleFade,
                   ),
                 );
@@ -3942,7 +3942,10 @@ class _BottomBarsState extends State<BottomBars> {
       child: SafeArea(
         top: false,
         child: SizedBox(
-          height: 64,
+          // The centre item is the tallest: 42 (raised circle) + 3 + label +
+          // 3 + 2.5 (indicator). At the default text scale that comes to
+          // 64.5, so 64 overflowed by half a pixel — 70 leaves headroom.
+          height: 70,
           child: Row(
             children: List.generate(_navItems.length, (index) {
               final item = _navItems[index];
@@ -4002,20 +4005,24 @@ class _BottomBarsState extends State<BottomBars> {
                             ),
                           ),
                         const SizedBox(height: 3),
-                        AnimatedDefaultTextStyle(
-                          duration: AppMotion.fast,
-                          style: AppText.caption.copyWith(
-                            fontSize: 10.5,
-                            color: selected
-                                ? Colors.white
-                                : Colors.white.withValues(alpha: 0.66),
-                            fontWeight:
-                                selected ? FontWeight.w600 : FontWeight.w400,
-                          ),
-                          child: Text(
-                            item.label,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
+                        // Flexible so a large system text scale shrinks the
+                        // label instead of overflowing the bar.
+                        Flexible(
+                          child: AnimatedDefaultTextStyle(
+                            duration: AppMotion.fast,
+                            style: AppText.caption.copyWith(
+                              fontSize: 10.5,
+                              color: selected
+                                  ? Colors.white
+                                  : Colors.white.withValues(alpha: 0.66),
+                              fontWeight:
+                                  selected ? FontWeight.w600 : FontWeight.w400,
+                            ),
+                            child: Text(
+                              item.label,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
                           ),
                         ),
                         // Active indicator

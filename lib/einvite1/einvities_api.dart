@@ -10,8 +10,8 @@ class EInviteAPI {
   // Replace main domain with backend domain to avoid corrupted images
   String fixImageUrl(String url) {
     if (url.isEmpty) return url;
-    if (url.contains('happywedz.com')) {
-      return url.replaceFirst('happywedz.com', 'happywedzbackend.happywedz.com');
+    if (url.contains('happywedz.com') && !url.contains('api.happywedz.com')) {
+      return url.replaceFirst('happywedz.com', 'api.happywedz.com');
     }
     return url;
   }

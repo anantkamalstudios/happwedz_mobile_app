@@ -16,7 +16,7 @@ publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 # https://developer.apple.com/library/archive/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html
 # In Windows, build-name is used as the major, minor, and patch parts
 # of the product and file versions while build-number is used as the build suffix.
-version: 1.0.0+8
+version: 1.0.3
 
 environment:
   sdk: ^3.8.1
@@ -93,6 +93,7 @@ dependencies:
   fl_chart:
   lottie: ^3.3.2
   mime:
+  http_parser:
   pdf:
   printing:
   open_filex:
@@ -102,27 +103,32 @@ dependencies:
   media_store_plus: 0.1.3
   webview_flutter:
   geocoding:
+  # Imported by app code (loading_shimmer.dart, HomeScreen.dart,
+  # full_image_viewer.dart), so these belong here rather than in
+  # dev_dependencies.
+  shimmer: ^3.0.0
+  dio: ^5.4.0
+  # Native plugin used by the sign-in screen — must stay a real dependency,
+  # as dev-dependency plugins are stripped from release builds.
+  sign_in_with_apple: ^6.1.0
 dev_dependencies:
   flutter_test:
     sdk: flutter
   hive_generator: ^2.0.0
   build_runner: ^2.4.4
-  shimmer: ^3.0.0
-  dio: ^5.4.0
   permission_handler: ^11.3.0
-  sign_in_with_apple: ^6.1.0
   crypto: ^3.0.3
-
-flutter_icons:
-  android: true
-  ios: true
-  image_path: "assets/hwav.webp"
-  # The "flutter_lints" package below contains a set of recommended lints to
+  # The "flutter_lints" package contains a set of recommended lints to
   # encourage good coding practices. The lint set provided by the package is
   # activated in the `analysis_options.yaml` file located at the root of your
   # package. See that file for information about deactivating specific lint
   # rules and activating additional ones.
   flutter_lints: ^5.0.0
+
+flutter_icons:
+  android: true
+  ios: true
+  image_path: "assets/hwav.webp"
 
 # For information on the generic Dart part of this file, see the
 # following page: https://dart.dev/tools/pub/pubspec

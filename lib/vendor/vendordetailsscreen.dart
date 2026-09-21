@@ -11,8 +11,10 @@ import 'dart:convert';
 import 'package:carousel_slider/carousel_slider.dart';
 import '../ClaimBusiness.dart';
 import '../Review.dart';
-import '../ai_chat_screen/ai_chat_screen.dart';
+import '../shaadi_ai/ui/shaadi_ai_screen.dart';
 import '../chat_page_new.dart';
+import 'request_pricing_sheet.dart';
+import 'master_facilities_section.dart';
 import '../core/core.dart';
 import 'package:happy_wedz/core/config/api_config.dart';
 
@@ -187,7 +189,7 @@ class _VendorServicesScreenState extends State<VendorServicesScreen> {
     queryParams["maxPrice"] = maxPrice.toInt().toString();
     queryParams["minRating"] = selectedRating.toString();
 
-    final uri = Uri.https("happywedz.com", "/api/vendor-services", queryParams);
+    final uri = Uri.https("api.happywedz.com", "/vendor-services", queryParams);
 
     try {
       final res = await http.get(uri);
@@ -721,7 +723,7 @@ class _VendorServicesScreenState extends State<VendorServicesScreen> {
             onTap: () => Navigator.push(
               context,
               AnimatedPageRoute(
-                page: const AiChatScreen(),
+                page: const ShaadiAiScreen(),
                 style: PageTransitionStyle.slideUp,
               ),
             ),
@@ -1800,6 +1802,7 @@ class _VendorDetailsScreenState extends State<VendorDetailsScreen>
   double apiAverageRating = 0.0;
   int apiTotalReviews = 0;
   List<Map<String, dynamic>> reviews = [];
+  Map<String, double> reviewCategoryAverages = const {};
 
 
   bool isClaimLoading = true;
@@ -2141,35 +2144,118 @@ class _VendorDetailsScreenState extends State<VendorDetailsScreen>
     });
 
     try {
-      // <-- Adjust endpoint if your backend uses a different path/params -->
-      final url = Uri.parse(
-          "${ApiConfig.apiBase}/vendor-reviews?vendorId=$vendorId&page=$page&limit=$limit");
-      final res = await http.get(url, headers: {'Accept': 'application/json'});
+      // AUDIT FIX: this previously hit `/vendor-reviews?vendorId=` which the
+      // backend answers with 404 "Route not found" for every vendor, so the
+      // reviews section always fell back to its error/empty state. The real
+      // route (confirmed live, matches the website's `ReviewSection.jsx`) is
+      // `GET /api/reviews/:vendorId` — a path param, not a query string — and
+      // it answers `{ success, reviews: [...] }` with five category ratings
+      // per review (`rating_quality`, `rating_responsiveness`,
+      // `rating_professionalism`, `rating_value`, `rating_flexibility`)
+      // rather than one flat `rating`.
+      //
+      // vendorId here is the vendor *account* id (matches what the website
+      // sends), but this vendor-service listing's own id is the one the
+      // route actually keys reviews on for some legacy records, so both are
+      // tried in order — the second call only fires if the first comes back
+      // empty, keeping this a single round trip for the common case.
+      Future<Map<String, dynamic>?> fetchFor(String id) async {
+        final url = Uri.parse("${ApiConfig.apiBase}/reviews/$id");
+        debugPrint("[REVIEWS] GET $url");
+        final res = await http.get(url, headers: {'Accept': 'application/json'});
+        debugPrint("[REVIEWS] response ${res.statusCode}");
+        if (res.statusCode != 200) return null;
+        final decoded = json.decode(res.body);
+        return decoded is Map<String, dynamic> ? decoded : null;
+      }
 
-      if (res.statusCode == 200) {
-        final Map<String, dynamic> jsonData = json.decode(res.body);
+      Map<String, dynamic>? jsonData = await fetchFor(vendorId);
+      List<dynamic> list =
+          (jsonData?['reviews'] ?? jsonData?['data'] ?? []) as List<dynamic>;
 
-        // Expecting structure: { data: [reviews...], meta: { avgRating, totalReviews } }
-        final List<dynamic> list = jsonData['data'] ?? jsonData['reviews'] ?? [];
-        final meta = jsonData['meta'] ?? jsonData['pagination'] ?? jsonData['summary'] ?? {};
+      final String serviceId = (service['id'] ?? '').toString();
+      if (list.isEmpty && serviceId.isNotEmpty && serviceId != vendorId) {
+        final fallback = await fetchFor(serviceId);
+        final fallbackList =
+            (fallback?['reviews'] ?? fallback?['data'] ?? []) as List<dynamic>;
+        if (fallbackList.isNotEmpty) {
+          jsonData = fallback;
+          list = fallbackList;
+        }
+      }
+
+      if (jsonData != null) {
+        double sumOf(dynamic item, List<String> keys) {
+          for (final k in keys) {
+            final v = item[k];
+            if (v != null) return double.tryParse(v.toString()) ?? 0;
+          }
+          return 0;
+        }
 
         final parsed = list.map<Map<String, dynamic>>((item) {
-          // normalize common fields if backend varies
+          // The category ratings are what the backend actually stores; a
+          // single review's overall star rating is their average, matching
+          // the "Quality of service / Responsiveness / ..." breakdown the
+          // website shows above the review list.
+          final categories = <String, double>{
+            'quality': sumOf(item, ['rating_quality']),
+            'responsiveness': sumOf(item, ['rating_responsiveness']),
+            'professionalism': sumOf(item, ['rating_professionalism']),
+            'value': sumOf(item, ['rating_value']),
+            'flexibility': sumOf(item, ['rating_flexibility']),
+          };
+          final nonZero = categories.values.where((v) => v > 0).toList();
+          final overall = nonZero.isEmpty
+              ? (double.tryParse((item['rating'] ?? '0').toString()) ?? 0)
+              : nonZero.reduce((a, b) => a + b) / nonZero.length;
+
+          final user = item['user'];
+          final userName = (user is Map ? user['name'] : null) ??
+              item['userName'] ??
+              item['user_name'] ??
+              'Guest';
+
           return {
             'id': item['id'] ?? item['review_id'] ?? '',
-            'rating': (item['rating'] ?? item['rate'] ?? 0).toString(),
+            'rating': overall.toString(),
+            'categories': categories,
             'title': item['title'] ?? '',
             'comment': item['comment'] ?? item['review'] ?? item['description'] ?? '',
-            'userName': item['userName'] ?? item['user_name'] ?? item['user'] ?? 'Guest',
+            'userName': userName,
+            'vendorReply': item['vendor_reply'] ?? item['vendorReply'] ?? '',
             'createdAt': item['createdAt'] ?? item['created_at'] ?? item['date'] ?? '',
           };
         }).toList();
 
+        // The category summary bars average every review's own breakdown, so
+        // they are computed here once rather than trusting a separate meta
+        // block the endpoint does not actually return.
+        final categoryAverages = <String, double>{};
+        for (final key in ['quality', 'responsiveness', 'professionalism', 'value', 'flexibility']) {
+          final values = parsed
+              .map((r) => (r['categories'] as Map<String, double>)[key] ?? 0)
+              .where((v) => v > 0)
+              .toList();
+          categoryAverages[key] =
+              values.isEmpty ? 0 : values.reduce((a, b) => a + b) / values.length;
+        }
+
+        final overallValues = parsed
+            .map((r) => double.tryParse(r['rating'].toString()) ?? 0)
+            .where((v) => v > 0)
+            .toList();
+        final computedAverage = overallValues.isEmpty
+            ? 0.0
+            : overallValues.reduce((a, b) => a + b) / overallValues.length;
+
+        debugPrint("[REVIEWS] parsed ${parsed.length} review(s), avg ${computedAverage.toStringAsFixed(2)}");
+
         setState(() {
           reviews = parsed;
-          apiAverageRating =
-              double.tryParse((meta['avgRating'] ?? meta['averageRating'] ?? meta['average_rating'] ?? '0').toString()) ?? 0.0;
-          apiTotalReviews = int.tryParse((meta['totalReviews'] ?? meta['total_reviews'] ?? meta['count'] ?? parsed.length).toString()) ?? parsed.length;
+          reviewCategoryAverages = categoryAverages;
+          apiAverageRating = computedAverage > 0 ? computedAverage : apiAverageRating;
+          apiTotalReviews = parsed.length;
           isReviewsLoading = false;
           reviewsError = false;
         });
@@ -2180,6 +2266,7 @@ class _VendorDetailsScreenState extends State<VendorDetailsScreen>
         });
       }
     } catch (e) {
+      debugPrint("[REVIEWS] error: $e");
       setState(() {
         reviewsError = true;
         isReviewsLoading = false;
@@ -2190,7 +2277,30 @@ class _VendorDetailsScreenState extends State<VendorDetailsScreen>
   /// Claim CTA. The four states (loading / approved / pending / rejected /
   /// unclaimed) and their navigation targets are unchanged — only the
   /// presentation moved onto the design system.
-  Widget claimButton(String vendorId, String vendorSubcategoryId) {
+  Widget claimButton(
+    String vendorId,
+    String vendorSubcategoryId, {
+    String vendorAccountStatus = '',
+  }) {
+    // The vendor account itself is already verified — this is a stronger,
+    // account-level signal than `claimStatus` below, which only reflects
+    // *this session's own* claim submission and stays empty (`hasClaim:
+    // false`) even for an account an admin has already approved. Checked
+    // first and unconditionally: an approved account never shows a "Claim
+    // Your Business" button, no matter what `checkClaimStatus()` returns.
+    if (vendorAccountStatus == 'approved') {
+      return _ClaimStatusButton(
+        icon: Icons.verified_rounded,
+        label: 'Verified business',
+        color: AppColors.successDark,
+        onTap: () => SuccessPopup.show(
+          context,
+          title: 'Verified business',
+          message: 'This business is verified and already claimed.',
+        ),
+      );
+    }
+
     if (isClaimLoading) {
       return const PremiumButton(
         label: 'Checking…',
@@ -2482,6 +2592,16 @@ class _VendorDetailsScreenState extends State<VendorDetailsScreen>
     images.forEach(print);
 
     final String vendorId = (vendor['id'] ?? attributes['vendor_id'] ?? '').toString();
+    // Public "is this business already claimed and verified" flag, from the
+    // vendor account's own `status` — separate from `checkClaimStatus()`
+    // below, which tracks whether *this session's* claim submission has been
+    // approved. A listing can be `vendor.status == "approved"` (an admin
+    // marked the account verified) with zero rows in `business_claims`
+    // (confirmed live against a test listing set up for exactly this: its
+    // `check-status` call returns `hasClaim: false`) — so the two checks are
+    // combined in `claimButton()` rather than one standing in for the other.
+    final String vendorAccountStatus = (vendor['status'] ?? '').toString().toLowerCase();
+    debugPrint("[CLAIM] vendor.status=$vendorAccountStatus");
     final String vendorSubcategoryId = (service['vendor_subcategory_id'] ?? attributes['vendor_subcategory_id'] ?? '').toString();
     final String vendorName = (attributes['vendor_name'] ?? attributes['Name'] ?? vendor['businessName'] ?? 'No Name').toString();
     final String city = (attributes['city'] ?? vendor['city'] ?? '').toString();
@@ -2500,6 +2620,46 @@ class _VendorDetailsScreenState extends State<VendorDetailsScreen>
     final String nonVegPrice = (attributes['non_veg_price'] ?? '').toString();
 
     final seatingList = parseArea((attributes['area'] ?? ''));
+
+    // Dates the vendor has published as open, straight from
+    // `attributes.available_slots` (`[{date: "YYYY-MM-DD"}, ...]`) — the same
+    // field the website's Request Pricing calendar reads. Used to restrict
+    // the date picker exactly like the website's `shouldDisableDate` does;
+    // an empty list means the vendor has not published a calendar, in which
+    // case any future date is accepted.
+    final rawSlots = attributes['available_slots'];
+    final List<DateTime> availableSlots = (rawSlots is List ? rawSlots : const [])
+        .map((slot) {
+          final raw = (slot is Map ? slot['date'] : slot)?.toString() ?? '';
+          if (raw.isEmpty) return null;
+          return DateTime.tryParse(raw.split('T').first);
+        })
+        .whereType<DateTime>()
+        .toList();
+    debugPrint("[AVAILABILITY] vendor=$vendorId slots=${availableSlots.length}");
+
+    // Any attribute whose key ends in "_master" is the rich per-category
+    // profile the vendor filled in through their dashboard (`venue_master`
+    // today; `photographer_master`, `caterer_master`, etc. the same way once
+    // a vendor in that category has one) — see `_MasterFacilitiesSection`.
+    // Generic by design: one renderer covers every category's schema without
+    // hand-porting each of the ~25 category-specific field sets.
+    Map<String, dynamic>? masterAttrs;
+    for (final entry in attributes.entries) {
+      if (entry.key.endsWith('_master') && entry.value is Map) {
+        masterAttrs = Map<String, dynamic>.from(entry.value as Map);
+        break;
+      }
+    }
+    // No vendor-filled `*_master` profile yet — fall back to whatever flat
+    // legacy fields this listing already has, so the section still shows
+    // something instead of nothing (see `buildFallbackMasterAttrs`).
+    if (!MasterFacilitiesSection.hasContent(masterAttrs)) {
+      final fallback = buildFallbackMasterAttrs(attributes);
+      if (MasterFacilitiesSection.hasContent(fallback)) {
+        masterAttrs = fallback;
+      }
+    }
 
 
     // // Parse lat & lng carefully (they might be num or String)
@@ -2910,7 +3070,11 @@ class _VendorDetailsScreenState extends State<VendorDetailsScreen>
                         Row(
                           children: [
                             Expanded(
-                              child: claimButton(vendorId, vendorSubcategoryId),
+                              child: claimButton(
+                                vendorId,
+                                vendorSubcategoryId,
+                                vendorAccountStatus: vendorAccountStatus,
+                              ),
                             ),
                             const SizedBox(width: AppSpacing.md),
                             _SquareIconButton(
@@ -2958,6 +3122,40 @@ class _VendorDetailsScreenState extends State<VendorDetailsScreen>
                               ),
                             ),
                           ],
+                        ),
+
+                        const SizedBox(height: AppSpacing.md),
+
+                        // --- Request Pricing & Availability ---
+                        // Not a dummy CTA: opens a sheet whose date picker is
+                        // constrained to `availableSlots` exactly like the
+                        // website, and submits to the same
+                        // `POST /api/request-pricing` endpoint.
+                        SizedBox(
+                          width: double.infinity,
+                          child: PremiumButton.outlined(
+                            label: 'Request Pricing & Availability',
+                            icon: Icons.calendar_month_outlined,
+                            onPressed: () {
+                              if (currentUserId == null || currentUserId!.isEmpty) {
+                                AppSnackbar.info(
+                                  context,
+                                  'Please sign in to request pricing & availability.',
+                                );
+                                return;
+                              }
+                              debugPrint(
+                                "[PRICING] opening sheet for vendor=$vendorId "
+                                "slots=${availableSlots.length}",
+                              );
+                              showRequestPricingSheet(
+                                context,
+                                vendorId: vendorId,
+                                vendorName: vendorName,
+                                availableSlots: availableSlots,
+                              );
+                            },
+                          ),
                         ),
 
                         // --- Pricing ---
@@ -3161,6 +3359,19 @@ class _VendorDetailsScreenState extends State<VendorDetailsScreen>
                           ),
                         ],
 
+                        // --- Facilities & Features (generic "*_master" renderer) ---
+                        if (masterAttrs != null &&
+                            MasterFacilitiesSection.hasContent(masterAttrs)) ...[
+                          const SizedBox(height: AppSpacing.xxl),
+                          SectionHeader(
+                            title: 'Facilities & Features',
+                            accent: true,
+                            padding: EdgeInsets.zero,
+                          ),
+                          const SizedBox(height: AppSpacing.md),
+                          MasterFacilitiesSection(masterAttrs: masterAttrs),
+                        ],
+
                         // --- Reviews ---
                         const SizedBox(height: AppSpacing.xxl),
                         SectionHeader(
@@ -3333,39 +3544,94 @@ class _VendorDetailsScreenState extends State<VendorDetailsScreen>
       children: [
         // Rating summary
         AppCard.outlined(
-          child: Row(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
             children: [
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
+              Row(
                 children: [
-                  Text(
-                    apiAverageRating > 0
-                        ? apiAverageRating.toStringAsFixed(1)
-                        : '—',
-                    style: AppText.display.copyWith(color: AppColors.primary),
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        apiAverageRating > 0
+                            ? apiAverageRating.toStringAsFixed(1)
+                            : '—',
+                        style: AppText.display.copyWith(color: AppColors.primary),
+                      ),
+                      Text(
+                        '$apiTotalReviews review${apiTotalReviews == 1 ? '' : 's'}',
+                        style: AppText.caption,
+                      ),
+                    ],
                   ),
-                  Text(
-                    '$apiTotalReviews review${apiTotalReviews == 1 ? '' : 's'}',
-                    style: AppText.caption,
+                  const SizedBox(width: AppSpacing.lg),
+                  Expanded(
+                    child: Row(
+                      children: [
+                        for (var i = 1; i <= 5; i++)
+                          Icon(
+                            i <= apiAverageRating.round()
+                                ? Icons.star_rounded
+                                : Icons.star_outline_rounded,
+                            size: 20,
+                            color: AppColors.warning,
+                          ),
+                      ],
+                    ),
                   ),
                 ],
               ),
-              const SizedBox(width: AppSpacing.lg),
-              Expanded(
-                child: Row(
-                  children: [
-                    for (var i = 1; i <= 5; i++)
-                      Icon(
-                        i <= apiAverageRating.round()
-                            ? Icons.star_rounded
-                            : Icons.star_outline_rounded,
-                        size: 20,
-                        color: AppColors.warning,
+              // Per-category breakdown (Quality / Responsiveness /
+              // Professionalism / Value / Flexibility) — averaged client-side
+              // from each review's own `rating_*` fields, since the reviews
+              // endpoint does not return a pre-computed summary.
+              if (reviewCategoryAverages.values.any((v) => v > 0)) ...[
+                const SizedBox(height: AppSpacing.lg),
+                const Divider(height: 1, color: AppColors.divider),
+                const SizedBox(height: AppSpacing.md),
+                for (final entry in const {
+                  'quality': 'Quality of service',
+                  'responsiveness': 'Responsiveness',
+                  'professionalism': 'Professionalism',
+                  'value': 'Value',
+                  'flexibility': 'Flexibility',
+                }.entries)
+                  if ((reviewCategoryAverages[entry.key] ?? 0) > 0)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: AppSpacing.sm),
+                      child: Row(
+                        children: [
+                          SizedBox(
+                            width: 130,
+                            child: Text(entry.value, style: AppText.bodySm),
+                          ),
+                          Expanded(
+                            child: ClipRRect(
+                              borderRadius: AppRadii.rSm,
+                              child: LinearProgressIndicator(
+                                value: (reviewCategoryAverages[entry.key] ?? 0) / 5,
+                                minHeight: 6,
+                                backgroundColor: AppColors.divider,
+                                color: AppColors.primary,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: AppSpacing.sm),
+                          SizedBox(
+                            width: 28,
+                            child: Text(
+                              (reviewCategoryAverages[entry.key] ?? 0)
+                                  .toStringAsFixed(1),
+                              style: AppText.bodySm,
+                              textAlign: TextAlign.right,
+                            ),
+                          ),
+                        ],
                       ),
-                  ],
-                ),
-              ),
+                    ),
+              ],
             ],
           ),
         ),
@@ -3666,6 +3932,34 @@ class _ReviewTile extends StatelessWidget {
               style: AppText.bodySm,
               maxLines: 4,
               overflow: TextOverflow.ellipsis,
+            ),
+          ],
+          if ((review['vendorReply'] ?? '').toString().trim().isNotEmpty) ...[
+            const SizedBox(height: AppSpacing.sm),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(AppSpacing.sm),
+              decoration: BoxDecoration(
+                color: AppColors.background,
+                borderRadius: AppRadii.rSm,
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    'Response from the owner',
+                    style: AppText.caption.copyWith(fontWeight: FontWeight.w600),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    review['vendorReply'].toString(),
+                    style: AppText.bodySm,
+                    maxLines: 3,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ],
+              ),
             ),
           ],
         ],

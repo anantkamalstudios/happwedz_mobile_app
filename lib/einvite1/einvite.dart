@@ -1020,16 +1020,16 @@ final einviteProvider = FutureProvider<List<EInviteCard>>((ref) async {
 
   final List<EInviteCard> cards = rawData.map((item) {
     // Fix incorrect image domain for thumbnail
-    String thumb = (item['thumbnailUrl'] ?? "").replaceFirst(
-      "happywedz.com",
-      "happywedzbackend.happywedz.com",
-    );
+    String thumb = (item['thumbnailUrl'] ?? "");
+    if (thumb.contains("happywedz.com") && !thumb.contains("api.happywedz.com")) {
+      thumb = thumb.replaceFirst("happywedz.com", "api.happywedz.com");
+    }
 
     // Fix domain for background image
-    String bg = (item['backgroundUrl'] ?? "").replaceFirst(
-      "happywedz.com",
-      "happywedzbackend.happywedz.com",
-    );
+    String bg = (item['backgroundUrl'] ?? "");
+    if (bg.contains("happywedz.com") && !bg.contains("api.happywedz.com")) {
+      bg = bg.replaceFirst("happywedz.com", "api.happywedz.com");
+    }
 
     // Parse editable fields
     final List<EInviteEditableField> fields =

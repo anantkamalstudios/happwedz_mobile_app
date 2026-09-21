@@ -421,12 +421,17 @@ class _ShaadiAiScreenState extends State<ShaadiAiScreen> {
         onLoadChat: _handleLoadChat,
         onDeleteChat: _handleDeleteChat,
       ),
-      appBar: AppBar(
-        backgroundColor: Colors.white,
-        surfaceTintColor: Colors.transparent,
-        foregroundColor: AppColors.textPrimary,
-        elevation: 0.5,
-        title: Text('Shaadi AI', style: AppText.pageTitle),
+      appBar: AppTopBar(
+        title: 'Shaadi AI',
+        elevated: true,
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.history, size: 22),
+            onPressed: () => _scaffoldKey.currentState?.openDrawer(),
+            tooltip: 'Chat History',
+          ),
+          const SizedBox(width: AppSpacing.sm),
+        ],
       ),
       body: SafeArea(
         child: _isInitialState ? _buildHome() : _buildChat(),
