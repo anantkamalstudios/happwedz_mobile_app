@@ -1567,6 +1567,16 @@ import 'package:happy_wedz/core/config/api_config.dart';
 import '../authservice.dart';
 import '../main.dart';
 import '../profile.dart';
+import 'package:open_filex/open_filex.dart';
+import 'package:share_plus/share_plus.dart';
+
+import '../einvite1/ui/einvite_my_cards_screen.dart';
+import 'bulk_import_screen.dart';
+import 'guest_bulk_actions.dart';
+import 'guest_bulk_screens.dart';
+import 'guest_import_parser.dart' show ImportGroupRef;
+import 'wedding_events_api.dart';
+import 'wedding_events_screen.dart';
 
 /// ----------------------------------
 /// SHARED ENUMS — must match the website exactly
@@ -1653,6 +1663,10 @@ class Guest {
   final String email;
   final String seatNumber;
 
+  /// Ceremonies this guest is invited to (`eventIds` on the website's guest
+  /// row; see `wedding_events_api.dart`). Empty = "Not sorted".
+  final List<int> eventIds;
+
   Guest({
     this.id,
     required this.name,
@@ -1667,6 +1681,7 @@ class Guest {
     this.city = '',
     this.groupDataName = '',
     this.groupId = '',
+    this.eventIds = const [],
   });
 
   /// AUDIT FIX: every field used to be an unguarded implicit cast —
@@ -1706,6 +1721,7 @@ class Guest {
       // Was previously sent on create but never parsed back, so it silently
       // vanished from the app the moment the list re-fetched.
       seatNumber: json['seat_number']?.toString() ?? '',
+      eventIds: parseGuestEventIds(json['eventIds']),
     );
   }
 
@@ -1868,6 +1884,17 @@ class _GuestListDashboardState extends State<GuestListDashboard> {
 
   Set<int> selectedGuestIds = {};
 
+  /// True while the cards show selection checkboxes. The website keeps a
+  /// `selectedGuestIds` set but never renders a way to fill it; here a
+  /// long-press (or "Select guests" in the menu) starts selecting, and the
+  /// selection becomes the recipients of bulk WhatsApp / email.
+  bool _selectionMode = false;
+
+  bool _isExportingExcel = false;
+
+  /// Requests for the Excel export and the guest-list email.
+  final GuestListBulkApi _bulkApi = GuestListBulkApi();
+
   /// Persisted groups from `GET /groups`, the same entity the website's
   /// group dropdown is built from.
   List<GuestGroup> availableGroups = [];
@@ -1878,6 +1905,14 @@ class _GuestListDashboardState extends State<GuestListDashboard> {
   String _searchTerm = '';
   String _selectedGroup = 'All';
   String _selectedStatus = 'All';
+
+  /// Ceremonies (`GET /guestlist/events`). Drives the Ceremony filter, the
+  /// chips on each card and the "Invited to" boxes in the edit form.
+  List<WeddingEvent> _events = [];
+
+  /// 'All', 'none' (guests in no ceremony — the website's "Not in any
+  /// ceremony"), or an event id as a string.
+  String _selectedEvent = 'All';
 
   /// Guest ids with a mutation in flight, so a row can disable its own
   /// controls without freezing the list.
@@ -1938,8 +1973,16 @@ class _GuestListDashboardState extends State<GuestListDashboard> {
   /// `filteredAndGroupedGuests` memo.
   List<Guest> get _filteredGuests {
     final term = _searchTerm.trim().toLowerCase();
+    final eventFilterId = int.tryParse(_selectedEvent);
     return guests.where((g) {
       final groupName = guestGroupName(g);
+
+      // Ceremony filter, as on the website: "none" finds the guests nobody
+      // has sorted into a ceremony yet.
+      if (_selectedEvent == 'none' && g.eventIds.isNotEmpty) return false;
+      if (eventFilterId != null && !g.eventIds.contains(eventFilterId)) {
+        return false;
+      }
 
       if (_selectedGroup != 'All' &&
           groupName.toLowerCase() != _selectedGroup.toLowerCase()) {
@@ -1984,13 +2027,27 @@ class _GuestListDashboardState extends State<GuestListDashboard> {
         ? Colors.red
         : Colors.orange;
     final busy = guest.id != null && _busyGuestIds.contains(guest.id);
+    final selected = guest.id != null && selectedGuestIds.contains(guest.id);
 
-    return Container(
+    // return Container(
+    // Long-press starts selecting (for bulk WhatsApp / email); while
+    // selecting, a tap on the card toggles it. The card's own buttons still
+    // take their taps first.
+    return GestureDetector(
+      key: ValueKey('guestlist.card.${guest.id}'),
+      behavior: HitTestBehavior.opaque,
+      onLongPress: guest.id == null ? null : () => _startSelection(guest),
+      onTap: _selectionMode && guest.id != null
+          ? () => _toggleGuestSelection(guest.id!)
+          : null,
+      child: Container(
       margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(16),
+        // Selected cards are outlined so the choice is visible while scrolling.
+        border: selected ? Border.all(color: Colors.pink, width: 1.5) : null,
         boxShadow: [
           BoxShadow(
             color: Colors.black.withValues(alpha: 0.05),
@@ -2016,6 +2073,23 @@ class _GuestListDashboardState extends State<GuestListDashboard> {
           /// HEADER
           Row(
             children: [
+              // Selection checkbox (bulk WhatsApp / email), only while
+              // selecting — replaces the commented-out one above.
+              if (_selectionMode && guest.id != null) ...[
+                SizedBox(
+                  width: 24,
+                  height: 24,
+                  child: Checkbox(
+                    key: ValueKey('guestlist.select.${guest.id}'),
+                    value: selected,
+                    activeColor: Colors.pink,
+                    materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    visualDensity: VisualDensity.compact,
+                    onChanged: (_) => _toggleGuestSelection(guest.id!),
+                  ),
+                ),
+                const SizedBox(width: 8),
+              ],
               CircleAvatar(
                 backgroundColor: Colors.pink.withValues(alpha: 0.15),
                 // AUDIT FIX: this was `guest.name[0]`, which throws a
@@ -2093,20 +2167,44 @@ class _GuestListDashboardState extends State<GuestListDashboard> {
               _infoChip("Companions", guest.companions.toString()),
               if (guest.seatNumber.isNotEmpty)
                 _infoChip("Seat", guest.seatNumber),
+              // The website's "Ceremonies" column; only once any exist.
+              if (_events.isNotEmpty)
+                _infoChip(
+                  "Ceremonies",
+                  _eventNamesFor(guest).isEmpty
+                      ? "Not sorted"
+                      : _eventNamesFor(guest).join(", "),
+                ),
             ],
           ),
 
-          const SizedBox(height: 10),
-
-          /// PHONE
-          Row(
-            children: [
-              const Icon(Icons.phone, size: 14, color: Colors.grey),
-              const SizedBox(width: 6),
-              Text(guest.phoneNumber,
-                  style: const TextStyle(color: Colors.grey)),
-            ],
-          ),
+          // const SizedBox(height: 10),
+          //
+          // /// PHONE
+          // Row(
+          //   children: [
+          //     const Icon(Icons.phone, size: 14, color: Colors.grey),
+          //     const SizedBox(width: 6),
+          //     Text(guest.phoneNumber,
+          //         style: const TextStyle(color: Colors.grey)),
+          //   ],
+          // ),
+          /// PHONE — only when there is one; a guest imported without a
+          /// number showed a bare phone icon.
+          if (guest.phoneNumber.trim().isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                const Icon(Icons.phone, size: 14, color: Colors.grey),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(guest.phoneNumber,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(color: Colors.grey)),
+                ),
+              ],
+            ),
+          ],
 
           const Divider(height: 24),
 
@@ -2234,6 +2332,7 @@ class _GuestListDashboardState extends State<GuestListDashboard> {
           ),
         ],
       ),
+      ),
     );
   }
 
@@ -2253,6 +2352,109 @@ class _GuestListDashboardState extends State<GuestListDashboard> {
     // a frame.
     fetchGroups();
     fetchGuests();
+    _fetchEvents();
+  }
+
+  /// `GET /guestlist/events`. Non-fatal, like [fetchGroups]: without it the
+  /// list still works, just without the Ceremony filter and chips. The
+  /// Ceremonies screen itself shows the server's error if this fails.
+  Future<void> _fetchEvents() async {
+    try {
+      final summary = await WeddingEventsApi().fetch();
+      if (!mounted) return;
+      setState(() {
+        _events = summary.events;
+        final selectedId = int.tryParse(_selectedEvent);
+        if (selectedId != null && !_events.any((e) => e.id == selectedId)) {
+          _selectedEvent = 'All';
+        }
+      });
+    } catch (e) {
+      debugPrint('fetchEvents failed: $e');
+    }
+  }
+
+  /// Ceremony names for a guest, in the order the ceremonies are listed.
+  List<String> _eventNamesFor(Guest g) => [
+        for (final e in _events)
+          if (g.eventIds.contains(e.id)) e.name,
+      ];
+
+  List<ImportGroupRef> get _importGroups => [
+        for (final g in availableGroups) (id: g.id, name: g.name),
+      ];
+
+  Future<void> _openBulkImport() async {
+    if (!await ensureSignedIn(context)) return;
+    if (!mounted) return;
+    final message = await Navigator.push<String>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => BulkImportScreen(availableGroups: _importGroups),
+      ),
+    );
+    // if (message == null || !mounted) return;
+    // AppSnackbar.success(context, message, title: 'Import successful');
+    // Refetch even on Cancel: a partial import, or groups created before a
+    // failed import, must still show up (review fix, 2026-12-11).
+    if (!mounted) return;
+    if (message != null) {
+      AppSnackbar.success(context, message, title: 'Import successful');
+    }
+    await fetchGroups(); // the import may have created groups
+    if (mounted) await fetchGuests();
+    if (mounted) await _fetchEvents();
+  }
+
+  Future<void> _openCeremonies() async {
+    if (!await ensureSignedIn(context)) return;
+    if (!mounted) return;
+    await Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => const WeddingEventsScreen()),
+    );
+    if (!mounted) return;
+    // "Invite everyone" changes every guest's eventIds.
+    await _fetchEvents();
+    if (mounted) await fetchGuests();
+  }
+
+  /// Bulk import + Ceremonies, under the stats. Shown even on an empty list,
+  /// where importing is most useful.
+  Widget _buildToolsRow() {
+    Widget tool(IconData icon, String label, VoidCallback onPressed) {
+      return Expanded(
+        child: OutlinedButton.icon(
+          style: OutlinedButton.styleFrom(
+            foregroundColor: Colors.pink,
+            backgroundColor: const Color(0xFFFFF0F6),
+            side: const BorderSide(color: Color(0xFFF9B6D6)),
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(12),
+            ),
+          ),
+          onPressed: onPressed,
+          icon: Icon(icon, size: 18),
+          label: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
+        ),
+      );
+    }
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+      child: Row(
+        children: [
+          tool(Icons.upload_file, 'Bulk import', _openBulkImport),
+          const SizedBox(width: 12),
+          tool(
+            Icons.event_outlined,
+            _events.isEmpty ? 'Ceremonies' : 'Ceremonies (${_events.length})',
+            _openCeremonies,
+          ),
+        ],
+      ),
+    );
   }
 
   /// AUDIT FIX (infinite loader + no error state): this method had **no
@@ -2658,6 +2860,7 @@ class _GuestListDashboardState extends State<GuestListDashboard> {
         builder: (_) => GuestFormScreen(
           existing: guest,
           availableGroups: availableGroups,
+          events: _events,
         ),
       ),
     );
@@ -2665,6 +2868,9 @@ class _GuestListDashboardState extends State<GuestListDashboard> {
     if (saved == true && mounted) {
       await fetchGroups();
       await fetchGuests();
+      // Ceremony headcounts move with a guest's status, companions and
+      // invitations.
+      if (mounted) await _fetchEvents();
     }
   }
 
@@ -2817,6 +3023,7 @@ class _GuestListDashboardState extends State<GuestListDashboard> {
         phoneNumber: g.phoneNumber,
         email: g.email,
         seatNumber: g.seatNumber,
+        eventIds: g.eventIds,
       );
 
   /// ----------------------------------
@@ -2860,6 +3067,9 @@ class _GuestListDashboardState extends State<GuestListDashboard> {
     return Scaffold(
       backgroundColor: const Color(0xFFF6F7FB),
       appBar: AppBar(
+        // Moments+ style pink bar (theme default was a white bar).
+        backgroundColor: Colors.transparent,
+        flexibleSpace: const BrandAppBarBackground(),
         title: const Text("Guest List"),
         actions: [
           IconButton(
@@ -2883,6 +3093,66 @@ class _GuestListDashboardState extends State<GuestListDashboard> {
                     child: CircularProgressIndicator(strokeWidth: 2),
                   )
                 : const Icon(Icons.print_outlined),
+          ),
+          // The website's "Send Message" dropdown (Email / Einvite Cards /
+          // WhatsApp) and its "Excel" button, plus a way into selection.
+          PopupMenuButton<String>(
+            key: const ValueKey('guestlist.moreMenu'),
+            tooltip: 'More',
+            icon: _isExportingExcel
+                ? const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.more_vert),
+            onSelected: _onMoreMenu,
+            itemBuilder: (_) => [
+              const PopupMenuItem(
+                value: 'excel',
+                child: ListTile(
+                  leading: Icon(Icons.table_chart_outlined),
+                  title: Text('Download Excel'),
+                  contentPadding: EdgeInsets.zero,
+                ),
+              ),
+              const PopupMenuItem(
+                value: 'email',
+                child: ListTile(
+                  leading: Icon(Icons.email_outlined),
+                  title: Text('Send by email'),
+                  contentPadding: EdgeInsets.zero,
+                ),
+              ),
+              const PopupMenuItem(
+                value: 'whatsapp',
+                child: ListTile(
+                  leading: Icon(Icons.chat_outlined),
+                  title: Text('WhatsApp message'),
+                  contentPadding: EdgeInsets.zero,
+                ),
+              ),
+              const PopupMenuItem(
+                value: 'einvite',
+                child: ListTile(
+                  leading: Icon(Icons.card_giftcard_outlined),
+                  title: Text('E-invite cards'),
+                  contentPadding: EdgeInsets.zero,
+                ),
+              ),
+              if (guests.isNotEmpty)
+                PopupMenuItem(
+                  value: 'select',
+                  child: ListTile(
+                    leading: Icon(_selectionMode
+                        ? Icons.close
+                        : Icons.checklist_rounded),
+                    title: Text(
+                        _selectionMode ? 'Stop selecting' : 'Select guests'),
+                    contentPadding: EdgeInsets.zero,
+                  ),
+                ),
+            ],
           ),
         ],
         // Bulk WhatsApp / Bulk Email / message template were here. They stay
@@ -2913,7 +3183,21 @@ class _GuestListDashboardState extends State<GuestListDashboard> {
         // ],
       ),
 
-      floatingActionButton: _buildAddGuestButton(),
+      // floatingActionButton: _buildAddGuestButton(),
+      // Hidden while typing in Search: above the keyboard it sat on the
+      // result card's edit/delete buttons.
+      // floatingActionButton: MediaQuery.viewInsetsOf(context).bottom > 0
+      //     ? null
+      //     : _buildAddGuestButton(),
+      // While selecting, the bulk-action bar takes the bottom instead, so
+      // the FAB does not sit over it.
+      floatingActionButton:
+          MediaQuery.viewInsetsOf(context).bottom > 0 || _selectionMode
+              ? null
+              : _buildAddGuestButton(),
+      bottomNavigationBar: _selectionMode && !isLoading && _loadError == null
+          ? _buildSelectionActions()
+          : null,
       body: isLoading
           ? Padding(
               padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
@@ -2925,14 +3209,42 @@ class _GuestListDashboardState extends State<GuestListDashboard> {
               ? ErrorState(error: _loadError, onRetry: fetchGuests)
               : Column(
         children: [
-          _buildStatsRow(),     // 👈 STATS
-          if (guests.isNotEmpty) _buildSearchAndFilters(),
+          // _buildStatsRow(),     // 👈 STATS
+          // _buildToolsRow(),     // bulk import + ceremonies
+          // With the keyboard up (typing in Search) the fixed header no longer
+          // fits above the list on most phones, so the stats and tools step
+          // aside until it closes (review fix, 2026-12-11).
+          // if (MediaQuery.viewInsetsOf(context).bottom == 0) ...[
+          //   _buildStatsRow(),     // 👈 STATS
+          //   _buildToolsRow(),     // bulk import + ceremonies
+          // ],
+          // Device test 2026-12-12: dropping the two rows shifted the search
+          // box up the Column, Flutter rebuilt it as a new field, focus (and
+          // the keyboard) went away and the rows came straight back — Search
+          // could never be typed in. The header now always holds one slot
+          // and the search box keeps its own key.
+          MediaQuery.viewInsetsOf(context).bottom == 0
+              ? Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    _buildStatsRow(), // 👈 STATS
+                    _buildToolsRow(), // bulk import + ceremonies
+                  ],
+                )
+              : const SizedBox.shrink(),
+          if (guests.isNotEmpty)
+            KeyedSubtree(
+              key: const ValueKey('guestlist.searchAndFilters'),
+              child: _buildSearchAndFilters(),
+            ),
+          if (_selectionMode && guests.isNotEmpty) _buildSelectionHeader(),
           Expanded(
             child: RefreshIndicator(
               color: Colors.pink,
               onRefresh: () async {
                 await fetchGroups();
                 await fetchGuests();
+                await _fetchEvents();
               },
               child: guests.isEmpty
                   ? ListView(
@@ -2994,6 +3306,10 @@ class _GuestListDashboardState extends State<GuestListDashboard> {
               ),
             ),
           ),
+          if (_events.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            _ceremonyFilter(),
+          ],
           const SizedBox(height: 10),
           Row(
             children: [
@@ -3021,6 +3337,43 @@ class _GuestListDashboardState extends State<GuestListDashboard> {
     );
   }
 
+  /// The website's "Ceremony" select: All / each ceremony / Not in any.
+  Widget _ceremonyFilter() {
+    final values = {'All', 'none', for (final e in _events) '${e.id}'};
+    final value = values.contains(_selectedEvent) ? _selectedEvent : 'All';
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: DropdownButtonHideUnderline(
+        child: DropdownButton<String>(
+          value: value,
+          isExpanded: true,
+          items: [
+            const DropdownMenuItem(
+              value: 'All',
+              child: Text('All Ceremonies', overflow: TextOverflow.ellipsis),
+            ),
+            for (final e in _events)
+              DropdownMenuItem(
+                value: '${e.id}',
+                child: Text(e.name, overflow: TextOverflow.ellipsis),
+              ),
+            const DropdownMenuItem(
+              value: 'none',
+              child: Text('Not in any ceremony', overflow: TextOverflow.ellipsis),
+            ),
+          ],
+          onChanged: (v) {
+            if (v != null) setState(() => _selectedEvent = v);
+          },
+        ),
+      ),
+    );
+  }
+
   Widget _filterDropdown({
     required String label,
     required String value,
@@ -3042,7 +3395,13 @@ class _GuestListDashboardState extends State<GuestListDashboard> {
               .map((o) => DropdownMenuItem(
                     value: o,
                     child: Text(
-                      o == 'All' ? 'All ${label}s' : o,
+                      // o == 'All' ? 'All ${label}s' : o,
+                      // "Status" + s read "All Statuss" on the device.
+                      o == 'All'
+                          // ? (label.endsWith('s') ? 'All ${label}es' : 'All ${label}s')
+                          // "All Status" (client wording), "All Groups" as before.
+                          ? (label.endsWith('s') ? 'All $label' : 'All ${label}s')
+                          : o,
                       overflow: TextOverflow.ellipsis,
                     ),
                   ))
@@ -3132,6 +3491,459 @@ class _GuestListDashboardState extends State<GuestListDashboard> {
         .replaceAll('{{date}}', prefs.getString('wedding_date') ?? '')
         .replaceAll('{{venue}}', prefs.getString('venue') ?? '')
         .replaceAll('{{guest}}', guest.name);
+  }
+
+  // ---------------- Selection + "Send Message" + Excel ----------------
+  // Ports of the website's Guests.jsx toolbar: the "Send Message" dropdown
+  // (Email / Einvite Cards / WhatsApp) and the "Excel" button. The old
+  // sendBulkEmail / sendBulkWhatsApp above stay as they were (unused).
+
+  /// The last message sent from the WhatsApp modal this session, so a
+  /// second batch does not start again from the bracketed template.
+  String? _lastWhatsAppMessage;
+
+  List<Guest> get _selectedGuests => [
+        for (final g in guests)
+          if (g.id != null && selectedGuestIds.contains(g.id)) g,
+      ];
+
+  void _startSelection(Guest guest) {
+    if (guest.id == null) return;
+    setState(() {
+      _selectionMode = true;
+      selectedGuestIds.add(guest.id!);
+    });
+  }
+
+  void _toggleGuestSelection(int id) {
+    setState(() {
+      if (!selectedGuestIds.remove(id)) selectedGuestIds.add(id);
+    });
+  }
+
+  void _endSelection() {
+    setState(() {
+      _selectionMode = false;
+      selectedGuestIds.clear();
+    });
+  }
+
+  void _onMoreMenu(String action) {
+    switch (action) {
+      case 'excel':
+        _handleDownloadExcel();
+      case 'email':
+        _openEmailComposer();
+      case 'whatsapp':
+        _openWhatsAppComposer();
+      case 'einvite':
+        // The website's "Einvite Cards" item: navigate('/einvites/my-cards').
+        Navigator.push(
+          context,
+          MaterialPageRoute(builder: (_) => const EinviteMyCardsScreen()),
+        );
+      case 'select':
+        if (_selectionMode) {
+          _endSelection();
+        } else {
+          setState(() => _selectionMode = true);
+        }
+    }
+  }
+
+  /// "N selected", select-all over the guests currently shown (search and
+  /// filters apply), and Done.
+  Widget _buildSelectionHeader() {
+    final visibleIds = [
+      for (final g in _filteredGuests)
+        if (g.id != null) g.id!,
+    ];
+    final selectedVisible =
+        visibleIds.where(selectedGuestIds.contains).length;
+    final allVisible =
+        visibleIds.isNotEmpty && selectedVisible == visibleIds.length;
+    final count = _selectedGuests.length;
+
+    return Padding(
+      key: const ValueKey('guestlist.selectionHeader'),
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 4),
+        decoration: BoxDecoration(
+          color: const Color(0xFFFFF0F6),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: const Color(0xFFF9B6D6)),
+        ),
+        child: Row(
+          children: [
+            Checkbox(
+              key: const ValueKey('guestlist.selectAll'),
+              tristate: true,
+              activeColor: Colors.pink,
+              value: allVisible ? true : (selectedVisible == 0 ? false : null),
+              onChanged: visibleIds.isEmpty
+                  ? null
+                  : (_) => setState(() {
+                        if (allVisible) {
+                          selectedGuestIds.removeAll(visibleIds);
+                        } else {
+                          selectedGuestIds.addAll(visibleIds);
+                        }
+                      }),
+            ),
+            Expanded(
+              child: Text(
+                count == 0
+                    ? 'Tap guests to select them'
+                    : '$count selected',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontWeight: FontWeight.w600),
+              ),
+            ),
+            TextButton(
+              onPressed: _endSelection,
+              child: const Text('Done'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// Bulk WhatsApp / Email for the selected guests.
+  Widget _buildSelectionActions() {
+    final hasSelection = _selectedGuests.isNotEmpty;
+    ButtonStyle style() => OutlinedButton.styleFrom(
+          foregroundColor: Colors.pink,
+          side: const BorderSide(color: Color(0xFFF9B6D6)),
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 12),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+          ),
+        );
+
+    return SafeArea(
+      top: false,
+      child: Container(
+        color: Colors.white,
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+        child: Row(
+          children: [
+            Expanded(
+              child: OutlinedButton.icon(
+                key: const ValueKey('guestlist.bulkWhatsApp'),
+                style: style(),
+                onPressed: hasSelection ? _openWhatsAppComposer : null,
+                icon: Image.asset('assets/whatsapp.png', width: 18, height: 18),
+                label: const Text('WhatsApp',
+                    maxLines: 1, overflow: TextOverflow.ellipsis),
+              ),
+            ),
+            // Was removed on 2026-12-14 for fear the email carried the whole
+            // guest list. Backend confirmed it never did (only subject +
+            // message) and now mails each address separately, so it is back.
+            const SizedBox(width: 12),
+            Expanded(
+              child: OutlinedButton.icon(
+                key: const ValueKey('guestlist.bulkEmail'),
+                style: style(),
+                onPressed: hasSelection ? _openEmailComposer : null,
+                icon: const Icon(Icons.email_outlined, size: 18),
+                label: const Text('Email',
+                    maxLines: 1, overflow: TextOverflow.ellipsis),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// The website's `handleDownloadExcel`: the server builds the .xlsx
+  /// (`GET /guestlist/export/excel`); the app saves it and lets the couple
+  /// open it or share / save it (Drive, Files, a caterer's WhatsApp...).
+  Future<void> _handleDownloadExcel() async {
+    if (_isExportingExcel) return;
+    if (!await ensureSignedIn(context)) return;
+    if (!mounted) return;
+    setState(() => _isExportingExcel = true);
+    try {
+      final file = await _bulkApi.downloadExcel();
+      if (!mounted) return;
+      setState(() => _isExportingExcel = false);
+      await _offerExcelFile(file.path);
+    } on GuestBulkException catch (e) {
+      if (mounted) AppSnackbar.error(context, e.message);
+    } catch (e) {
+      debugPrint('Guest list Excel error: $e');
+      if (mounted) {
+        AppSnackbar.error(context, 'Could not download the spreadsheet.');
+      }
+    } finally {
+      if (mounted && _isExportingExcel) {
+        setState(() => _isExportingExcel = false);
+      }
+    }
+  }
+
+  static const String _xlsxMime =
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+
+  Future<void> _offerExcelFile(String path) async {
+    final name = path.split(RegExp(r'[\\/]')).last;
+    final action = await AppBottomSheet.show<String>(
+      context,
+      title: 'Guest list downloaded as a spreadsheet.',
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            '$name — edit it and import it back with Bulk import.',
+            style: AppText.bodySm,
+          ),
+          const SizedBox(height: AppSpacing.sm),
+          Builder(
+            builder: (sheetContext) => ListTile(
+              key: const ValueKey('guestlist.excel.open'),
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.open_in_new),
+              // title: const Text('Open'),
+              // The app's ListTile theme paints titles white on this sheet.
+              title: Text(
+                'Open',
+                style: AppText.bodyStrong.copyWith(color: AppColors.textPrimary),
+              ),
+              onTap: () => Navigator.pop(sheetContext, 'open'),
+            ),
+          ),
+          Builder(
+            builder: (sheetContext) => ListTile(
+              key: const ValueKey('guestlist.excel.share'),
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.share_outlined),
+              // title: const Text('Share or save'),
+              // The app's ListTile theme paints titles white on this sheet.
+              title: Text(
+                'Share or save',
+                style: AppText.bodyStrong.copyWith(color: AppColors.textPrimary),
+              ),
+              onTap: () => Navigator.pop(sheetContext, 'share'),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (action == null || !mounted) return;
+
+    if (action == 'open') {
+      try {
+        final result = await OpenFilex.open(path, type: _xlsxMime);
+        if (result.type == ResultType.done || !mounted) return;
+        AppSnackbar.info(
+          context,
+          'No app on this phone opens spreadsheets. Use Share or save instead.',
+        );
+      } catch (e) {
+        debugPrint('Open Excel failed: $e');
+        if (mounted) AppSnackbar.error(context, "Couldn't open the file.");
+      }
+      return;
+    }
+
+    try {
+      await SharePlus.instance.share(
+        ShareParams(
+          files: [XFile(path, mimeType: _xlsxMime)],
+          subject: 'Guest list',
+          text: 'Guest list spreadsheet',
+        ),
+      );
+    } catch (e) {
+      debugPrint('Share Excel failed: $e');
+      if (mounted) AppSnackbar.error(context, "Couldn't share the file.");
+    }
+  }
+
+  /// The website's "Send Message → Email": the "New mail" composer posting
+  /// `/guestlist/send-guestlist-email`. With guests selected, their email
+  /// addresses are filled into To (each can still be removed).
+  Future<void> _openEmailComposer() async {
+    if (!await ensureSignedIn(context)) return;
+    final prefs = await SharedPreferences.getInstance();
+    if (!mounted) return;
+
+    // Backend (2026-12-14): the email only carries the subject and message,
+    // one email per address, so the selected guests can be prefilled again.
+    final selected = _selectedGuests;
+    final initialTo = <String>[];
+    var withoutEmail = 0;
+    for (final g in selected) {
+      final email = g.email.trim();
+      if (!isValidGuestEmail(email)) {
+        withoutEmail++;
+      } else if (!initialTo.contains(email)) {
+        initialTo.add(email);
+      }
+    }
+    if (withoutEmail > 0) {
+      AppSnackbar.info(
+        context,
+        '$withoutEmail selected guest${withoutEmail == 1 ? ' has' : 's have'} '
+        'no valid email address and ${withoutEmail == 1 ? 'was' : 'were'} '
+        'left out.',
+      );
+    }
+    // Old (wrong) assumption, kept for reference:
+    // // This mails the whole guest list; the couple types who gets it (as on
+    // // the web). Never prefill guests here.
+    // final initialTo = <String>[];
+
+    GuestEmailResult? result;
+    final sent = await Navigator.push<bool>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => GuestListEmailScreen(
+          initialTo: initialTo,
+          userName: prefs.getString(UserPrefs.userNameKey) ?? '',
+          userEmail: prefs.getString(UserPrefs.userEmailKey) ?? '',
+          onSend: (draft) async {
+            try {
+              // await _bulkApi.sendGuestListEmail(draft);
+              result = await _bulkApi.sendGuestListEmail(draft);
+              return null;
+            } on GuestBulkException catch (e) {
+              return e.message;
+            } catch (e) {
+              debugPrint('sendGuestListEmail error: $e');
+              return 'An error occurred while sending the email.';
+            }
+          },
+        ),
+      ),
+    );
+    // if (sent == true && mounted) {
+    //   AppSnackbar.success(context, 'Guest list sent successfully!');
+    // }
+    if (sent == true && mounted) {
+      final failed = result?.failed ?? const <String>[];
+      if (failed.isEmpty) {
+        AppSnackbar.success(
+          context,
+          result?.sent != null
+              ? 'Email sent to ${result!.sent} '
+                  '${result!.sent == 1 ? 'address' : 'addresses'}.'
+              : 'Email sent successfully!',
+        );
+      } else {
+        AppSnackbar.warning(
+          context,
+          '${result?.sent != null ? 'Sent to ${result!.sent}. ' : ''}'
+          "Couldn't send to: ${failed.join(', ')}",
+          title: 'Some emails failed',
+        );
+      }
+    }
+  }
+
+  /// The website's "Send Message → WhatsApp": the "Customize WhatsApp
+  /// Message" modal, then wa.me for each recipient. With guests selected
+  /// they are the recipients (the website's `whatsappRecipients` path);
+  /// with none, the message goes to the user's own number, as on the website.
+  Future<void> _openWhatsAppComposer() async {
+    if (!await ensureSignedIn(context)) return;
+    final prefs = await SharedPreferences.getInstance();
+    if (!mounted) return;
+
+    final selected = _selectedGuests;
+    String ownPhone = '';
+    ({List<WhatsAppRecipient> valid, List<String> skipped})? resolved;
+
+    if (selected.isEmpty) {
+      ownPhone = (prefs.getString(UserPrefs.userPhoneKey) ?? '').trim();
+      if (ownPhone.isEmpty) {
+        ownPhone = (prefs.getString(UserPrefs.userMobileKey) ?? '').trim();
+      }
+      if (ownPhone.isEmpty) {
+        AppSnackbar.error(
+          context,
+          'Phone number not found. Please update your profile with a phone number.',
+        );
+        return;
+      }
+      if (guests.isEmpty) {
+        AppSnackbar.info(context, 'No guests to share.');
+        return;
+      }
+    } else {
+      resolved = resolveWhatsAppRecipients(
+        selected.map((g) => (name: g.name, phone: g.phoneNumber)),
+      );
+      if (resolved.valid.isEmpty) {
+        AppSnackbar.warning(
+          context,
+          'None of the selected guests has a valid phone number.',
+        );
+        return;
+      }
+    }
+
+    final recipientLabel = resolved == null
+        ? 'To: your own number ($ownPhone). Select guests first to send it '
+            'to them.'
+        : 'To: ${resolved.valid.length} guest'
+            '${resolved.valid.length == 1 ? '' : 's'}';
+
+    final message = await showGuestWhatsAppMessageDialog(
+      context,
+      initialMessage: _lastWhatsAppMessage ?? kGuestWhatsAppTemplate,
+      recipientLabel: recipientLabel,
+    );
+    if (message == null || !mounted) return;
+    _lastWhatsAppMessage = message;
+
+    if (resolved == null) {
+      final phone = sanitizeWhatsAppPhone(ownPhone);
+      if (!isValidWhatsAppPhone(phone)) {
+        AppSnackbar.error(
+          context,
+          'Invalid phone number format. Please update your profile with a valid phone number.',
+        );
+        return;
+      }
+      await _launchWhatsAppUri(whatsAppUri(phone, message));
+      return;
+    }
+
+    if (resolved.skipped.isNotEmpty) {
+      AppSnackbar.warning(
+        context,
+        'Some numbers were invalid and skipped: ${resolved.skipped.join(', ')}',
+      );
+    }
+    if (resolved.valid.length == 1) {
+      await _launchWhatsAppUri(whatsAppUri(resolved.valid.first.phone, message));
+      return;
+    }
+    await AppBottomSheet.show<void>(
+      context,
+      title: 'Send on WhatsApp',
+      child: BulkWhatsAppSender(recipients: resolved.valid, message: message),
+    );
+  }
+
+  Future<void> _launchWhatsAppUri(Uri uri) async {
+    try {
+      final ok = await launchUrl(uri, mode: LaunchMode.externalApplication);
+      if (!ok && mounted) {
+        AppSnackbar.error(context, "We couldn't open WhatsApp on this device.");
+      }
+    } catch (e) {
+      debugPrint('WhatsApp launch failed: $e');
+      if (mounted) {
+        AppSnackbar.error(context, "We couldn't open WhatsApp on this device.");
+      }
+    }
   }
 
 
@@ -3409,7 +4221,12 @@ class _GuestListDashboardState extends State<GuestListDashboard> {
   Widget _buildStatsRow() {
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-      child: Row(
+      // child: Row(
+      // Same height for all three cards (the Attending card's two-line
+      // subtitle made it taller than the others on the device).
+      child: IntrinsicHeight(
+        child: Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           _statCard(
             value: totalGuests.toString(),
@@ -3432,6 +4249,7 @@ class _GuestListDashboardState extends State<GuestListDashboard> {
             "Pending: $pendingCount\nNot Attending: $notAttendingCount",
           ),
         ],
+      ),
       ),
     );
   }
@@ -3684,6 +4502,7 @@ class GuestFormScreen extends StatefulWidget {
     super.key,
     this.existing,
     this.availableGroups = const [],
+    this.events = const [],
   });
 
   /// Null for "add", populated for "edit".
@@ -3691,6 +4510,10 @@ class GuestFormScreen extends StatefulWidget {
 
   /// Groups from `GET /groups`, used to populate the picker.
   final List<GuestGroup> availableGroups;
+
+  /// Ceremonies, for the "Invited to" boxes. Edit mode only, as on the
+  /// website, whose add form has no ceremony picker.
+  final List<WeddingEvent> events;
 
   @override
   State<GuestFormScreen> createState() => _GuestFormScreenState();
@@ -3722,6 +4545,11 @@ class _GuestFormScreenState extends State<GuestFormScreen> {
 
   late List<GuestGroup> _groups;
 
+  /// Ceremonies ticked in the edit form. Seeded from the guest's own
+  /// `eventIds`, so a guest keeps their invitations even if the ceremony
+  /// list failed to load.
+  late Set<int> _eventIds;
+
   bool isSaving = false;
   bool _isCreatingGroup = false;
 
@@ -3748,6 +4576,7 @@ class _GuestFormScreenState extends State<GuestFormScreen> {
     groupId = _groups.any((gr) => gr.id == existingGroupId)
         ? existingGroupId
         : '';
+    _eventIds = {...?g?.eventIds};
   }
 
   @override
@@ -3845,6 +4674,33 @@ class _GuestFormScreenState extends State<GuestFormScreen> {
 
       debugPrint('📥 ${response.statusCode} ${response.body}');
       if (!mounted) return;
+
+      // Ceremonies live in their own table, so they are a second call — and,
+      // as on the website, only once the guest row itself has saved. Skipped
+      // when the ticks did not change.
+      final guestId = widget.existing?.id;
+      final saved = response.statusCode == 200 || response.statusCode == 201;
+      if (saved && _isEdit && guestId != null && _eventIdsChanged) {
+        try {
+          await WeddingEventsApi().setGuestEvents(guestId, _eventIds.toList());
+        } catch (e) {
+          if (!mounted) return;
+          // setState(() => isSaving = false);
+          // AppSnackbar.error(context, e.toString());
+          // return;
+          // The guest itself is already saved, so the list must refresh;
+          // only the ceremony ticks failed (review fix, 2026-12-11).
+          setState(() => isSaving = false);
+          AppSnackbar.warning(
+            context,
+            'Guest saved, but the ceremonies could not be updated: $e',
+          );
+          Navigator.pop(context, true);
+          return;
+        }
+        if (!mounted) return;
+      }
+
       setState(() => isSaving = false);
 
       if (response.statusCode == 200 || response.statusCode == 201) {
@@ -3864,6 +4720,56 @@ class _GuestFormScreenState extends State<GuestFormScreen> {
         "We couldn't reach the server. Check your connection and try again.",
       );
     }
+  }
+
+  bool get _eventIdsChanged {
+    final before = (widget.existing?.eventIds ?? const <int>[]).toSet();
+    return before.length != _eventIds.length || !before.containsAll(_eventIds);
+  }
+
+  /// The website's "Invited to" checkboxes in its edit modal.
+  Widget _ceremonyPicker() {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: InputDecorator(
+        decoration: InputDecoration(
+          labelText: 'Invited to',
+          border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Wrap(
+              spacing: 8,
+              runSpacing: 4,
+              children: [
+                for (final event in widget.events)
+                  FilterChip(
+                    label: Text(event.name, overflow: TextOverflow.ellipsis),
+                    selected: _eventIds.contains(event.id),
+                    selectedColor: Colors.pink.withValues(alpha: 0.15),
+                    checkmarkColor: Colors.pink,
+                    onSelected: isSaving
+                        ? null
+                        : (on) => setState(() {
+                              on
+                                  ? _eventIds.add(event.id)
+                                  : _eventIds.remove(event.id);
+                            }),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            const Text(
+              'Leave them all unticked if you have not decided yet. An '
+              'unsorted guest is counted in your total but in no ceremony, '
+              'so no headcount is quietly wrong.',
+              style: TextStyle(fontSize: 12, color: Colors.black54),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   /// Surfaces the API's own `message` when it sends one — the old code threw
@@ -4043,6 +4949,8 @@ class _GuestFormScreenState extends State<GuestFormScreen> {
                   hint: "e.g. Table-1, A12",
                 ),
 
+                if (_isEdit && widget.events.isNotEmpty) _ceremonyPicker(),
+
                 const SizedBox(height: 20),
 
                 SizedBox(
@@ -4158,9 +5066,13 @@ class _GuestFormScreenState extends State<GuestFormScreen> {
       padding: const EdgeInsets.only(bottom: 12),
       child: DropdownButtonFormField<String>(
         value: value,
+        // Without this the field sizes to its widest item, and "Not
+        // Attending" at the 1.2x text-scale clamp overflowed a 320px phone
+        // by 8px in edit mode.
+        isExpanded: true,
         items: items
-            .map((e) =>
-            DropdownMenuItem(value: e, child: Text(e)))
+            .map((e) => DropdownMenuItem(
+                value: e, child: Text(e, overflow: TextOverflow.ellipsis)))
             .toList(),
         onChanged: (v) => onChanged(v!),
         decoration: InputDecoration(
@@ -4220,7 +5132,12 @@ Your presence means a lot to us.''';
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text("Edit Invite Message")),
+      appBar: AppBar(
+        // Moments+ style pink bar (theme default was a white bar).
+        backgroundColor: Colors.transparent,
+        flexibleSpace: const BrandAppBarBackground(),
+        title: const Text("Edit Invite Message"),
+      ),
       body: Padding(
         padding: const EdgeInsets.all(16),
         child: Column(

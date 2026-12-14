@@ -12,6 +12,8 @@ import 'package:flutter/services.dart';
 import 'package:open_filex/open_filex.dart';
 
 import '../../../core/core.dart';
+import '../../../my_bookings/booking_status.dart'
+    show TravelBookingDisplayStatus, StatusToneStyle;
 import '../../data/honeymoon_api.dart';
 import '../../models/booking_models.dart';
 import '../../models/honeymoon_models.dart';
@@ -581,11 +583,15 @@ class _Header extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final (icon, tint, label) = booking.isCancelled
-        ? (Icons.cancel_rounded, AppColors.error, 'Cancelled')
-        : booking.isConfirmed
-        ? (Icons.check_circle_rounded, AppColors.successDark, 'Confirmed')
-        : (Icons.schedule_rounded, AppColors.warning, 'Processing');
+    // final (icon, tint, label) = booking.isCancelled
+    //     ? (Icons.cancel_rounded, AppColors.error, 'Cancelled')
+    //     : booking.isConfirmed
+    //     ? (Icons.check_circle_rounded, AppColors.successDark, 'Confirmed')
+    //     : (Icons.schedule_rounded, AppColors.warning, 'Processing');
+    final status = booking.displayStatus;
+    final icon = status.tone.icon;
+    final tint = status.tone.color;
+    final label = status.label;
 
     return AppCard(
       child: Column(

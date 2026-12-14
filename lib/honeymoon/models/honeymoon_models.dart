@@ -1581,12 +1581,23 @@ class CabQuote {
             // luggage: asInt(readKey(group, 'luggageCapacity')),
             // The web's `paxCapacity ?? paxCount`: the group's capacity, else
             // the quote's own count.
-            seats: paxCapacity == null
+            // seats: paxCapacity == null
+            //     ? asInt(readKey(quote, 'paxCount'))
+            //     : asInt(paxCapacity),
+            // luggage: luggageCapacity == null
+            //     ? asInt(readKey(quote, 'luggageCount'))
+            //     : asInt(luggageCapacity),
+            // CLIENT FIX (2026-12-11): the web's `cabSeats`/`cabBags` now
+            // prefer the quote's own paxCount/luggageCount — the vendor's real
+            // car, which the supplier sells on — over the class's catalogue
+            // figure (Standard Minivan: 4 listed, 5 real). Bags of -1 means
+            // unknown and is shown as "-".
+            seats: asInt(readKey(quote, 'paxCount')) > 0
                 ? asInt(readKey(quote, 'paxCount'))
                 : asInt(paxCapacity),
-            luggage: luggageCapacity == null
-                ? asInt(readKey(quote, 'luggageCount'))
-                : asInt(luggageCapacity),
+            luggage: readKey(quote, 'luggageCount') != null
+                ? asInt(readKey(quote, 'luggageCount'), fallback: -1)
+                : asInt(luggageCapacity, fallback: -1),
             label: asString(readKey(group, 'label')),
             similarType: similarType,
             netFare: net,

@@ -13,7 +13,8 @@ class LancomeMakeupTryOnScreen1 extends StatefulWidget {
 
 class _LancomeMakeupTryOnScreen1State extends State<LancomeMakeupTryOnScreen1>
     with TickerProviderStateMixin {
-  final String baseUrl = '${ApiConfig.baseUrl}/ai/api';
+  // final String baseUrl = '${ApiConfig.baseUrl}/ai/api';  // api.* host answers 404
+  final String baseUrl = ApiConfig.makeupAiBaseUrl;
   final ImagePicker _picker = ImagePicker();
 
   File? _selectedImage;

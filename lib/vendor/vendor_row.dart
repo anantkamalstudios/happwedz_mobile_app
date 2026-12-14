@@ -98,13 +98,39 @@ String vendorCardType(Map row) {
 String vendorAccountId(Map row) =>
     (row['vendor_id'] ?? _mapOf(row['vendor'])['id'] ?? '').toString();
 
-/// Phone for Call / WhatsApp: `vendor.phone`, then `attributes.Phone`.
-String vendorCardPhone(Map row) {
-  final a = _mapOf(row['attributes']);
-  final v = _mapOf(row['vendor']);
-  for (final c in [v['phone'], a['Phone'], a['phone']]) {
-    final digits = (c ?? '').toString().replaceAll(RegExp(r'[^0-9+]'), '');
-    if (digits.length >= 10 && digits != '0000000000') return digits;
+// /// Phone for Call / WhatsApp: `vendor.phone`, then `attributes.Phone`.
+// String vendorCardPhone(Map row) {
+//   final a = _mapOf(row['attributes']);
+//   final v = _mapOf(row['vendor']);
+//   for (final c in [v['phone'], a['Phone'], a['phone']]) {
+//     final digits = (c ?? '').toString().replaceAll(RegExp(r'[^0-9+]'), '');
+//     if (digits.length >= 10 && digits != '0000000000') return digits;
+//   }
+//   return '';
+// }
+
+/// Phone for Call / WhatsApp on a listing row (card and detail screen).
+String vendorCardPhone(Map row) =>
+    vendorPhoneOf(_mapOf(row['vendor']), _mapOf(row['attributes']));
+
+/// The vendor's callable number, or '' when there is none.
+///
+/// Rule (2026-12-14): `attributes.Phone` first, then `vendor.phone`.
+/// `0000000000` (the import placeholder) or anything with fewer than 7
+/// digits — e.g. junk like "34e2dbc5a9" — counts as no phone. Stray
+/// characters such as the "[" in "[8605140626" are dropped.
+String vendorPhoneOf(Map vendor, Map attributes) {
+  String clean(Object? v) {
+    final s = (v ?? '').toString().trim();
+    final digits = s.replaceAll(RegExp(r'[^0-9]'), '');
+    if (digits.length < 7) return '';
+    if (RegExp(r'^0+$').hasMatch(digits)) return '';
+    return s.startsWith('+') ? '+$digits' : digits;
+  }
+
+  for (final c in [attributes['Phone'], attributes['phone'], vendor['phone']]) {
+    final phone = clean(c);
+    if (phone.isNotEmpty) return phone;
   }
   return '';
 }

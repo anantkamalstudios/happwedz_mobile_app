@@ -111,6 +111,14 @@ class AppColors {
     stops: [0.0, 0.3, 0.6],
   );
 
+  /// Top bar fill matching the Moments+ header: the first slice of
+  /// [headerGradient] (hot pink easing toward light pink) at bar height.
+  static const LinearGradient appBarGradient = LinearGradient(
+    begin: Alignment.topCenter,
+    end: Alignment.bottomCenter,
+    colors: [hotPink, Color(0xFFFF80B8)],
+  );
+
   /// Subtle blush wash for page backgrounds.
   static const LinearGradient blushGradient = LinearGradient(
     begin: Alignment.topCenter,

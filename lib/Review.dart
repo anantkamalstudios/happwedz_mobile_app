@@ -733,7 +733,8 @@ class _WriteReviewScreenState extends State<WriteReviewScreen> {
             children: [
               Expanded(
                 child: SingleChildScrollView(
-                  physics: const BouncingScrollPhysics(),
+                  // physics: const BouncingScrollPhysics(),
+                  physics: const ClampingScrollPhysics(), // no white gap on overscroll
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
@@ -970,7 +971,8 @@ class _AdditionalDetailsScreenState extends State<AdditionalDetailsScreen> {
             children: [
               Expanded(
                 child: SingleChildScrollView(
-                  physics: const BouncingScrollPhysics(),
+                  // physics: const BouncingScrollPhysics(),
+                  physics: const ClampingScrollPhysics(), // no white gap on overscroll
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [

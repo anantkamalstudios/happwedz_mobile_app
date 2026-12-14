@@ -76,7 +76,9 @@ void main() {
 
   test('summary parsing mirrors the website card', () {
     final b = BlogSummary.fromJson(_blog(1, 'T'));
-    expect(b.byline, 'BY By Nidhi');
+    // expect(b.byline, 'BY By Nidhi');
+    // The stored "By" is dropped (backend asked the app to add it itself).
+    expect(b.byline, 'BY Nidhi');
     expect(b.excerpt.endsWith('...'), isTrue);
     expect(b.excerpt.length, 123);
     expect(b.readTime, '5 min read');
@@ -148,12 +150,14 @@ void main() {
     expect(tester.takeException(), isNull);
     expect(find.text('Yellow Memory Wall'), findsOneWidget);
     expect(find.text('WEDDING SONGS AND VIDEOS'), findsOneWidget);
-    expect(find.text('BY By Nidhi'), findsOneWidget);
+    // expect(find.text('BY By Nidhi'), findsOneWidget);
+    expect(find.text('BY Nidhi'), findsOneWidget);
     expect(find.text('5 min read'), findsOneWidget);
     expect(find.text('#Haldi'), findsOneWidget);
     expect(find.text('#Memory'), findsOneWidget);
     expect(find.text('WhatsApp'), findsOneWidget);
-    expect(find.text('Written by By Nidhi'), findsOneWidget);
+    // expect(find.text('Written by By Nidhi'), findsOneWidget);
+    expect(find.text('Written by Nidhi'), findsOneWidget);
     await tester.tap(find.text('Love this wedding?'));
     await tester.pump();
     expect(find.text('Liked!'), findsOneWidget);

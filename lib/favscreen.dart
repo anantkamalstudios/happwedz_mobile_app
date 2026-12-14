@@ -41,12 +41,16 @@ class _FavouritesScreenState extends State<FavouritesScreen>
     return Scaffold(
       backgroundColor: AppColors.surface,
       appBar: AppBar(
-        backgroundColor: AppColors.surface,
+        // backgroundColor: AppColors.surface,
+        // Moments+ style pink bar.
+        backgroundColor: Colors.transparent,
+        flexibleSpace: const BrandAppBarBackground(),
+        foregroundColor: Colors.white,
         surfaceTintColor: Colors.transparent,
         elevation: 0,
         leadingWidth: 56,
-        leading: const AppBackButton(),
-        title: Text('Favourites', style: AppText.pageTitle),
+        leading: const AppBackButton(color: Colors.white),
+        title: Text('Favourites', style: AppText.pageTitle.copyWith(color: Colors.white)),
         centerTitle: true,
         actions: [
           Padding(

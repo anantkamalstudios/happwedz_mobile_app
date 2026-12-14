@@ -48,16 +48,31 @@ class AppTheme {
       textTheme: AppText.textTheme(),
       primaryTextTheme: AppText.textTheme(),
 
+      // appBarTheme: AppBarTheme(
+      //   backgroundColor: Colors.white,
+      //   surfaceTintColor: Colors.transparent,
+      //   foregroundColor: AppColors.textPrimary,
+      //   elevation: 0,
+      //   scrolledUnderElevation: 0.5,
+      //   centerTitle: false,
+      //   titleTextStyle: AppText.pageTitle,
+      //   iconTheme: const IconThemeData(color: AppColors.textPrimary, size: 22),
+      //   systemOverlayStyle: SystemUiOverlayStyle.dark,
+      // ),
+      // Default bars follow the Moments+ header: pink with white content.
+      // Screens add `flexibleSpace: BrandAppBarBackground()` for the gradient;
+      // the solid hot pink is the fallback for any bar that does not.
       appBarTheme: AppBarTheme(
-        backgroundColor: Colors.white,
+        backgroundColor: AppColors.hotPink,
         surfaceTintColor: Colors.transparent,
-        foregroundColor: AppColors.textPrimary,
+        foregroundColor: Colors.white,
         elevation: 0,
         scrolledUnderElevation: 0.5,
         centerTitle: false,
-        titleTextStyle: AppText.pageTitle,
-        iconTheme: const IconThemeData(color: AppColors.textPrimary, size: 22),
-        systemOverlayStyle: SystemUiOverlayStyle.dark,
+        titleTextStyle: AppText.pageTitle.copyWith(color: Colors.white),
+        iconTheme: const IconThemeData(color: Colors.white, size: 22),
+        actionsIconTheme: const IconThemeData(color: Colors.white, size: 22),
+        systemOverlayStyle: SystemUiOverlayStyle.light,
       ),
 
       pageTransitionsTheme: const PageTransitionsTheme(

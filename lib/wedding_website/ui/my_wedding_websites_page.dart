@@ -11,6 +11,7 @@ import 'package:flutter/material.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../../core/core.dart';
+import '../../wedding_album/ui/wedding_album_dashboard_page.dart';
 import '../data/wedding_website_api.dart';
 import '../models/wedding_website_models.dart';
 import 'wedding_website_form_page.dart';
@@ -148,6 +149,7 @@ class _MyWeddingWebsitesPageState extends State<MyWeddingWebsitesPage> {
                     websiteUrl: result.websiteUrl,
                     brideName: w.brideName,
                     groomName: w.groomName,
+                    coverImage: w.coverImage,
                   )
                 : w)
             .toList();
@@ -163,6 +165,18 @@ class _MyWeddingWebsitesPageState extends State<MyWeddingWebsitesPage> {
   void _share(WeddingWebsiteSummary website) {
     final url = WeddingWebsiteApi.publicUrlFor(website.websiteUrl);
     SharePlus.instance.share(ShareParams(text: 'Website link: $url'));
+  }
+
+  /// "Guest photos" on the web card — the Moments+ album dashboard (QR for
+  /// guests, photographer code, approvals, space). Web route:
+  /// `/my-wedding-websites/:websiteId/guest-photos`.
+  void _guestPhotos(WeddingWebsiteSummary website) {
+    final names = [website.brideName, website.groomName].where((s) => s.isNotEmpty).join(' & ');
+    Navigator.of(context).push(
+      AnimatedPageRoute(
+        page: WeddingAlbumDashboardPage(websiteId: website.id, websiteName: names),
+      ),
+    );
   }
 
   Future<void> _delete(WeddingWebsiteSummary website) async {
@@ -224,6 +238,7 @@ class _MyWeddingWebsitesPageState extends State<MyWeddingWebsitesPage> {
               onEdit: () => _edit(_websites[i]),
               onPublish: () => _publish(_websites[i]),
               onShare: () => _share(_websites[i]),
+              onGuestPhotos: () => _guestPhotos(_websites[i]),
               onDelete: () => _delete(_websites[i]),
             ),
           ),
@@ -241,6 +256,7 @@ class _WebsiteCard extends StatelessWidget {
     required this.onEdit,
     required this.onPublish,
     required this.onShare,
+    required this.onGuestPhotos,
     required this.onDelete,
   });
 
@@ -250,6 +266,7 @@ class _WebsiteCard extends StatelessWidget {
   final VoidCallback onEdit;
   final VoidCallback onPublish;
   final VoidCallback onShare;
+  final VoidCallback onGuestPhotos;
   final VoidCallback onDelete;
 
   @override
@@ -261,6 +278,19 @@ class _WebsiteCard extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          // The web card leads with a cover photo (getCoverImage); the app
+          // card had none.
+          if (website.coverImage.isNotEmpty) ...[
+            ClipRRect(
+              borderRadius: AppRadii.rMd,
+              child: SizedBox(
+                height: 150,
+                width: double.infinity,
+                child: NetworkImageWidget(url: website.coverImage, fit: BoxFit.cover),
+              ),
+            ),
+            const SizedBox(height: AppSpacing.md),
+          ],
           Row(
             children: [
               const Icon(Icons.favorite, color: AppColors.primary, size: 18),
@@ -289,7 +319,8 @@ class _WebsiteCard extends StatelessWidget {
               children: [
                 const Icon(Icons.calendar_today_outlined, size: 13, color: AppColors.textTertiary),
                 const SizedBox(width: AppSpacing.xxs),
-                Text(website.weddingDate, style: AppText.caption),
+                // Text(website.weddingDate, style: AppText.caption),
+                Text(formatWeddingDate(website.weddingDate), style: AppText.caption),
               ],
             ),
           ],
@@ -310,6 +341,7 @@ class _WebsiteCard extends StatelessWidget {
                   _actionChip(Icons.public_rounded, 'Publish', onPublish, color: AppColors.successDark)
                 else
                   _actionChip(Icons.share_outlined, 'Share', onShare, color: AppColors.successDark),
+                _actionChip(Icons.photo_camera_outlined, 'Guest photos', onGuestPhotos),
                 _actionChip(Icons.delete_outline_rounded, 'Delete', onDelete, color: AppColors.error),
               ],
             ),

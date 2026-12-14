@@ -278,7 +278,8 @@ class _ContactUsPageState extends State<ContactUsPage> {
   }
 
   Future<void> _submit() async {
-    FocusScope.of(context).unfocus();
+    // FocusScope.of(context).unfocus(); // left the field in the page's focus history, so it refocused (keyboard up) when the next picker/page closed
+    FocusManager.instance.primaryFocus?.unfocus();
     final form = ContactFormData(
       firstName: _firstName.text,
       lastName: _lastName.text,

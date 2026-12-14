@@ -387,11 +387,16 @@ class _ShaadiAiScreenState extends State<ShaadiAiScreen> {
     Navigator.push(
       context,
       AnimatedPageRoute(
-        page: VendorDetailsScreen(
-          service: {
-            'vendor': {'id': vendorId},
-          },
-        ),
+        // `vendor_id` from /ai/chat is the listing (vendor-service) id — the
+        // web opens /details/info/{vendor_id}, which fetches
+        // /vendor-services/{id}. VendorDetailsScreen reads service['id'];
+        // nested under 'vendor' it found no id and showed a failed page.
+        // page: VendorDetailsScreen(
+        //   service: {
+        //     'vendor': {'id': vendorId},
+        //   },
+        // ),
+        page: VendorDetailsScreen(service: {'id': vendorId}),
         style: PageTransitionStyle.slideRight,
       ),
     );

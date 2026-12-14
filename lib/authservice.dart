@@ -183,7 +183,10 @@ class AuthSession extends ChangeNotifier {
   static final AuthSession instance = AuthSession._();
 
   /// A stored token older than this is treated as expired.
-  static const int tokenExpiryDays = 2;
+  // static const int tokenExpiryDays = 2;
+  // Backend (2026-12-14): couple logins now last 30 days. A token the server
+  // rejects earlier (401) still ends the session straight away.
+  static const int tokenExpiryDays = 30;
 
   bool _ready = false;
   bool _authenticated = false;

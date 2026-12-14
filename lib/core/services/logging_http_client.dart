@@ -13,6 +13,8 @@ class LoggingHttpClient extends http.BaseClient {
 
   final http.Client _inner;
 
+  static const int _maxBodyChars = 4000;
+
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
     final started = DateTime.now();
@@ -31,9 +33,21 @@ class LoggingHttpClient extends http.BaseClient {
     final ms = DateTime.now().difference(started).inMilliseconds;
     final type = response.headers['content-type'] ?? '';
 
+    // _print(
+    //   '⬅️ ${response.statusCode} ${request.method} ${request.url} (${ms}ms)\n'
+    //   '${_bodyText(bytes, type)}',
+    // );
+    // debugPrint is throttled; the ~1 MB Play Store page (update check) kept
+    // the queue busy for minutes, so framework errors such as "RenderFlex
+    // overflowed" never reached logcat in time. Cap what is printed.
+    var body = _bodyText(bytes, type);
+    if (body.length > _maxBodyChars) {
+      body = '${body.substring(0, _maxBodyChars)}\n'
+          '   … (${body.length - _maxBodyChars} more chars not printed)';
+    }
     _print(
       '⬅️ ${response.statusCode} ${request.method} ${request.url} (${ms}ms)\n'
-      '${_bodyText(bytes, type)}',
+      '$body',
     );
 
     return http.StreamedResponse(

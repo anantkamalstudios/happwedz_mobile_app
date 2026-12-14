@@ -365,14 +365,16 @@ class _MultiCityResultsPageState extends State<MultiCityResultsPage> {
           children: [
             Text(
               'Multi-city',
-              style: AppText.cardTitle,
+              // style: AppText.cardTitle, // white on the pink app bar
+              style: AppText.cardTitle.copyWith(color: Colors.white),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
             ),
             Text(
               '${widget.legs.map((l) => l.from.code).join(' → ')} '
               '→ ${widget.legs.last.to.code}',
-              style: AppText.caption,
+              // style: AppText.caption, // white on the pink app bar
+              style: AppText.caption.copyWith(color: Colors.white70),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
             ),

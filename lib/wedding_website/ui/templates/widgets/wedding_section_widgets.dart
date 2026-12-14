@@ -225,7 +225,9 @@ class _WeddingHeroSectionState extends State<WeddingHeroSection> {
               right: 0,
               bottom: AppSpacing.lg,
               child: Text(
-                widget.weddingDate,
+                // widget.weddingDate,
+                // Raw "2027-01-18"; the web's hero shows formatDate → 18/01/2027.
+                formatWeddingDate(widget.weddingDate),
                 textAlign: TextAlign.center,
                 style: widget.theme
                     .headingFont(fontSize: 16, fontWeight: FontWeight.w500)
@@ -527,7 +529,9 @@ class WeddingLocationSection extends StatelessWidget {
       padding: const EdgeInsets.symmetric(vertical: AppSpacing.lg, horizontal: AppSpacing.lg),
       child: Column(
         children: [
-          WeddingSectionTitle(title: 'When & Where', theme: theme),
+          // Renamed with the web (2026-12-11); the data is still whenWhere[].
+          // WeddingSectionTitle(title: 'When & Where', theme: theme),
+          WeddingSectionTitle(title: 'Event Flow', theme: theme),
           for (final e in events)
             Padding(
               padding: const EdgeInsets.only(bottom: AppSpacing.lg),
@@ -555,6 +559,40 @@ class WeddingLocationSection extends StatelessWidget {
                             Icon(Icons.location_on_outlined, size: 15, color: theme.primary),
                             const SizedBox(width: AppSpacing.xxs),
                             Expanded(child: Text(e.location, style: AppText.bodySm)),
+                          ],
+                        ),
+                      ),
+                    // The client asked for the dress code to stand out, so it
+                    // gets its own tinted strip rather than a caption line.
+                    if (e.dressCode.isNotEmpty)
+                      Container(
+                        margin: const EdgeInsets.only(top: AppSpacing.sm),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: AppSpacing.sm,
+                          vertical: AppSpacing.xs,
+                        ),
+                        decoration: BoxDecoration(
+                          color: theme.primary.withValues(alpha: 0.10),
+                          borderRadius: AppRadii.rSm,
+                          border: Border.all(color: theme.primary.withValues(alpha: 0.35)),
+                        ),
+                        child: Row(
+                          children: [
+                            Icon(Icons.checkroom_rounded, size: 16, color: theme.primary),
+                            const SizedBox(width: AppSpacing.xs),
+                            Expanded(
+                              child: Text.rich(
+                                TextSpan(
+                                  children: [
+                                    TextSpan(
+                                      text: 'Dress code: ',
+                                      style: AppText.bodyStrong.copyWith(color: theme.primary),
+                                    ),
+                                    TextSpan(text: e.dressCode, style: AppText.bodySm),
+                                  ],
+                                ),
+                              ),
+                            ),
                           ],
                         ),
                       ),

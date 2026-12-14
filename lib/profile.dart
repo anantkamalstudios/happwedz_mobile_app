@@ -301,7 +301,8 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
       return;
     }
 
-    FocusScope.of(context).unfocus();
+    // FocusScope.of(context).unfocus(); // left the field in the page's focus history, so it refocused (keyboard up) when the next picker/page closed
+    FocusManager.instance.primaryFocus?.unfocus();
 
     final loggedIn = await ensureLoggedIn(
       context,
@@ -499,7 +500,8 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
 
                 Expanded(
                   child: SingleChildScrollView(
-                    physics: const BouncingScrollPhysics(),
+                    // physics: const BouncingScrollPhysics(),
+                    physics: const ClampingScrollPhysics(), // no white gap on overscroll
                     padding: EdgeInsets.fromLTRB(
                       AppSpacing.lg,
                       AppSpacing.lg,

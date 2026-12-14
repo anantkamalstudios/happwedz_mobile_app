@@ -349,6 +349,12 @@ class _PrintTicketBodyState extends State<_PrintTicketBody> {
                 label: Text(label),
                 selected: _pricing == value,
                 selectedColor: AppColors.pinkSurface,
+                // Theme gives selected chips white text (meant for the dark pink
+                // fill); on this light pink fill it was unreadable.
+                labelStyle: AppText.labelSm.copyWith(
+                  color: (_pricing == value) ? AppColors.primary : AppColors.textPrimary,
+                ),
+                checkmarkColor: AppColors.primary,
                 onSelected: (_) => setState(() => _pricing = value),
               ),
           ],

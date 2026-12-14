@@ -1857,13 +1857,29 @@ class _VenuesScreenState extends State<VenuesScreen> {
                                   onChanged: _onSearchChanged,
                                   style: AppText.body,
                                   textInputAction: TextInputAction.search,
+                                  // decoration: InputDecoration(
+                                  //   isDense: true,
+                                  //   hintText: 'Search venues,name…',
+                                  //   hintStyle: AppText.body.copyWith(
+                                  //     color: AppColors.textTertiary,
+                                  //   ),
+                                  //   border: InputBorder.none,
+                                  // ),
+                                  // The theme's enabled/focused outline and
+                                  // white fill drew a second box inside the
+                                  // pill; switch them all off here.
                                   decoration: InputDecoration(
                                     isDense: true,
-                                    hintText: 'Search venues,name…',
+                                    filled: false,
+                                    contentPadding: EdgeInsets.zero,
+                                    hintText: 'Search venues, name…',
                                     hintStyle: AppText.body.copyWith(
                                       color: AppColors.textTertiary,
                                     ),
                                     border: InputBorder.none,
+                                    enabledBorder: InputBorder.none,
+                                    focusedBorder: InputBorder.none,
+                                    disabledBorder: InputBorder.none,
                                   ),
                                 ),
                               ),

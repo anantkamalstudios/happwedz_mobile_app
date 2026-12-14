@@ -3,13 +3,24 @@ import 'package:intl/intl.dart';
 import 'package:open_filex/open_filex.dart';
 import 'package:url_launcher/url_launcher.dart';
 
-import '../core/config/api_config.dart';
+// Only the old service card's no-image fallback used it.
+// import '../core/config/api_config.dart';
 import '../core/core.dart';
 import '../main.dart' show requireAuthentication;
 import '../honeymoon/data/honeymoon_api.dart';
 import '../honeymoon/ui/bookings/cab_booking_detail_page.dart';
+import '../honeymoon/models/booking_models.dart' show TravelBooking;
+import '../honeymoon/ui/bookings/flight_booking_detail_page.dart'
+    show FlightBookingDetailPage;
+import '../honeymoon/ui/bookings/hotel_booking_detail_page.dart'
+    show HotelBookingDetailPage;
+import '../honeymoon/ui/bookings/insurance_booking_detail_page.dart'
+    show InsuranceBookingDetailPage;
+import '../honeymoon/insurance_config.dart' show insurerLabelFor;
 import 'booking_status.dart';
 import 'bookings_api.dart';
+import 'deal_payment_box.dart';
+import 'price_negotiation_box.dart';
 
 /// My Bookings.
 ///
@@ -689,18 +700,42 @@ String _money(Object? value, [Object? currency]) {
   }
 }
 
+/// "$50,000 · Worldwide", as the web's InsurancePanel joins them.
+String _insuranceCover(Object? cover, Object? region) {
+  final parts = [cover, region]
+      .map((v) => v?.toString().trim() ?? '')
+      .where((v) => v.isNotEmpty && v != 'null')
+      .toList();
+  return parts.isEmpty ? '—' : parts.join(' · ');
+}
+
+/// "2 travellers" / "1 traveller", or a dash.
+String _travellerCount(Object? value) {
+  final n = int.tryParse(value?.toString() ?? '') ?? 0;
+  if (n <= 0) return '—';
+  return '$n traveller${n > 1 ? 's' : ''}';
+}
+
 String _day(Object? value) {
   final raw = value?.toString();
   if (raw == null || raw.isEmpty) return '—';
   final parsed = DateTime.tryParse(raw);
-  return parsed == null ? raw : DateFormat('d MMM yyyy').format(parsed);
+  // return parsed == null ? raw : DateFormat('d MMM yyyy').format(parsed);
+  // Server stamps end in "Z" (UTC); show them in the phone's time zone like
+  // the web's formatDate. Plain "2026-12-20" dates are already local.
+  return parsed == null
+      ? raw
+      : DateFormat('d MMM yyyy').format(parsed.toLocal());
 }
 
 String _dayTime(Object? value) {
   final raw = value?.toString();
   if (raw == null || raw.isEmpty) return '—';
   final parsed = DateTime.tryParse(raw);
-  return parsed == null ? raw : DateFormat('d MMM yyyy, h:mm a').format(parsed);
+  // return parsed == null ? raw : DateFormat('d MMM yyyy, h:mm a').format(parsed);
+  return parsed == null
+      ? raw
+      : DateFormat('d MMM yyyy, h:mm a').format(parsed.toLocal());
 }
 
 /// Whole nights between two dates, or null when either is unusable.
@@ -738,18 +773,453 @@ class _WeddingServicesPanel extends StatelessWidget {
       emptyMessage:
           "You haven't requested pricing from any vendor yet. Browse vendors "
           'to send your first request.',
-      cardBuilder: (row, status) => BookingCard(
-        imageUrl:
-            row['vendor']?['cover_photo'] ??
-            '${ApiConfig.baseUrl}/images/no-image.jpg',
-        vendorName: row['vendor']?['businessName'] ?? 'Vendor',
-        serviceName: row['vendor']?['category'] ?? 'Service',
-        price: '${row['quote']?['price'] ?? 'N/A'}',
-        bookingDate: row['eventDate'] ?? '',
-        address: row['vendor']?['address'] ?? 'No address provided',
-        rating:
-            double.tryParse(row['vendor']?['rating'].toString() ?? '0') ?? 0,
-        reviewCount: row['vendor']?['reviewCount'] ?? 0,
+      // The old card read vendor.cover_photo / category / address / rating,
+      // none of which the quotations API sends, so every card had a broken
+      // image, "Service", "No address provided", "₹N/A" and a "Service Booked"
+      // banner whatever the status. Replaced by _ServiceCard, which follows
+      // the web's WeddingServicesPanel.
+      // cardBuilder: (row, status) => BookingCard(
+      //   imageUrl:
+      //       row['vendor']?['cover_photo'] ??
+      //       '${ApiConfig.baseUrl}/images/no-image.jpg',
+      //   vendorName: row['vendor']?['businessName'] ?? 'Vendor',
+      //   serviceName: row['vendor']?['category'] ?? 'Service',
+      //   price: '${row['quote']?['price'] ?? 'N/A'}',
+      //   bookingDate: row['eventDate'] ?? '',
+      //   address: row['vendor']?['address'] ?? 'No address provided',
+      //   rating:
+      //       double.tryParse(row['vendor']?['rating'].toString() ?? '0') ?? 0,
+      //   reviewCount: row['vendor']?['reviewCount'] ?? 0,
+      // ),
+      cardBuilder: (row, status) =>
+          _ServiceCard(row: row, status: status, data: data),
+    );
+  }
+}
+
+/// One vendor quotation request, as the web's WeddingServicesPanel draws it:
+/// type chip and status pill, the vendor's profile image beside its name and
+/// city, event date and quote, then Show More / Accept & Confirm / Cancel.
+class _ServiceCard extends StatefulWidget {
+  const _ServiceCard({
+    required this.row,
+    required this.status,
+    required this.data,
+  });
+
+  final dynamic row;
+  final BookingStatus status;
+  final BookingsController data;
+
+  @override
+  State<_ServiceCard> createState() => _ServiceCardState();
+}
+
+class _ServiceCardState extends State<_ServiceCard> {
+  bool _open = false;
+  bool _cancelling = false;
+  bool _accepting = false;
+
+  /// Bumped after any change to the quotation, so the price and payment boxes
+  /// mount afresh and reload — what the web gets for free when `onRetry`
+  /// swaps its panel for a spinner and back.
+  int _dealVersion = 0;
+
+  /// The web's `onChanged={onRetry}`: refetch the quotation list (quietly, so
+  /// this card stays open), then reload both boxes.
+  Future<void> _onDealChanged() async {
+    await widget.data.refresh(BookingSource.quotations);
+    if (mounted) setState(() => _dealVersion++);
+  }
+
+  Map get _row => widget.row is Map ? widget.row as Map : const {};
+  Map get _vendor => _row['vendor'] is Map ? _row['vendor'] as Map : const {};
+  Map get _quote => _row['quote'] is Map ? _row['quote'] as Map : const {};
+
+  Object get _requestId => _row['requestId'] ?? _row['id'];
+
+  /// The web treats a missing, zero or empty price as no quote yet.
+  Object? get _price {
+    final price = _quote['price'];
+    if (price == null || price == 0 || price.toString().trim().isEmpty) {
+      return null;
+    }
+    return price;
+  }
+
+  String get _rawStatus => (_row['status'] ?? '').toString().toLowerCase();
+
+  bool get _canAccept =>
+      _price != null &&
+      !const [
+        'accepted',
+        'cancelled',
+        'declined',
+        'paid',
+        'booked',
+      ].contains(_rawStatus);
+
+  void _setStatus(String status) {
+    widget.data.update(
+      BookingSource.quotations,
+      (rows) => [
+        for (final item in rows)
+          if (item is Map && (item['requestId'] ?? item['id']) == _requestId)
+            {...item, 'status': status}
+          else
+            item,
+      ],
+    );
+  }
+
+  Future<bool> _confirm({
+    required String title,
+    required String message,
+    required String yes,
+    required String no,
+    bool danger = false,
+  }) async {
+    final result = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(title),
+        content: Text(message),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: Text(no),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            style: TextButton.styleFrom(
+              foregroundColor: danger ? AppColors.error : AppColors.primary,
+            ),
+            child: Text(yes),
+          ),
+        ],
+      ),
+    );
+    return result == true;
+  }
+
+  String _errorText(Object error, String fallback) {
+    final text = error.toString().replaceFirst('Exception: ', '').trim();
+    return text.isEmpty ||
+            text.startsWith('TimeoutException') ||
+            text.startsWith('ClientException') ||
+            text.startsWith('SocketException')
+        ? fallback
+        : text;
+  }
+
+  Future<void> _cancel() async {
+    final ok = await _confirm(
+      title: 'Cancel Quotation?',
+      message:
+          'Are you sure you want to cancel this quotation request? This '
+          'action cannot be undone.',
+      yes: 'Yes, cancel it',
+      no: 'No, keep it',
+      danger: true,
+    );
+    if (!ok || !mounted) return;
+
+    setState(() => _cancelling = true);
+    try {
+      await BookingsApi.cancelQuotation(_requestId);
+      _setStatus('cancelled');
+      if (mounted) setState(() => _dealVersion++);
+      if (mounted) {
+        AppSnackbar.success(
+          context,
+          'Your quotation request has been cancelled.',
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        AppSnackbar.error(
+          context,
+          _errorText(e, 'Failed to cancel quotation. Please try again.'),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _cancelling = false);
+    }
+  }
+
+  Future<void> _accept() async {
+    final amount = num.tryParse(_price.toString());
+    final ok = await _confirm(
+      title: 'Confirm this booking?',
+      message: amount != null
+          ? 'You are accepting ₹${NumberFormat('#,##,##0', 'en_IN').format(amount.round())} '
+                'with this vendor.'
+          : "You are accepting this vendor's quotation.",
+      yes: 'Yes, confirm',
+      no: 'Not yet',
+    );
+    if (!ok || !mounted) return;
+
+    setState(() => _accepting = true);
+    try {
+      final message = await BookingsApi.acceptQuotation(_requestId);
+      _setStatus('accepted');
+      // Accepting is what releases the vendor's payment details; on the web
+      // the payment box keeps its "confirm first" note until a reload.
+      if (mounted) setState(() => _dealVersion++);
+      if (mounted) {
+        AppSnackbar.success(
+          context,
+          message ??
+              'The vendor has been told. They will be in touch about payment.',
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        AppSnackbar.error(
+          context,
+          _errorText(
+            e,
+            'Something went wrong confirming this booking. Please try again.',
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _accepting = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final location = [_vendor['city'], _vendor['state']]
+        .map((v) => v?.toString().trim() ?? '')
+        .where((v) => v.isNotEmpty)
+        .join(', ');
+    final quoteText = _price != null ? '₹ $_price' : 'Awaiting vendor reply';
+    final name = [_row['firstName'], _row['lastName']]
+        .map((v) => v?.toString().trim() ?? '')
+        .where((v) => v.isNotEmpty)
+        .join(' ');
+
+    return AppCard(
+      margin: const EdgeInsets.only(bottom: AppSpacing.lg),
+      padding: const EdgeInsets.all(AppSpacing.lg),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            children: [
+              const Icon(
+                Icons.storefront_rounded,
+                size: 14,
+                color: AppColors.primary,
+              ),
+              const SizedBox(width: AppSpacing.xs),
+              Text(
+                'VENDOR',
+                style: AppText.caption.copyWith(
+                  color: AppColors.primary,
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: 0.6,
+                ),
+              ),
+              const Spacer(),
+              _StatusPill(status: widget.status),
+            ],
+          ),
+          const SizedBox(height: AppSpacing.md),
+          Row(
+            children: [
+              NetworkImageWidget(
+                url: _vendor['profileImage']?.toString(),
+                width: 56,
+                height: 56,
+                radius: AppRadii.md,
+                memCacheWidth: 168,
+                errorIcon: Icons.storefront_outlined,
+              ),
+              const SizedBox(width: AppSpacing.md),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      _text(_vendor['businessName'], 'Unknown Vendor'),
+                      style: AppText.cardTitle,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    const SizedBox(height: AppSpacing.xxs),
+                    Row(
+                      children: [
+                        const Icon(
+                          Icons.location_on_rounded,
+                          size: 13,
+                          color: AppColors.textTertiary,
+                        ),
+                        const SizedBox(width: 2),
+                        Expanded(
+                          child: Text(
+                            location.isEmpty ? 'Unknown' : location,
+                            style: AppText.bodySm.copyWith(
+                              color: AppColors.textSecondary,
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: AppSpacing.md),
+          _LabelRow(label: 'Event date', value: _text(_row['eventDate'])),
+          _LabelRow(label: 'Quote', value: quoteText),
+          if (_open) ...[
+            const SizedBox(height: AppSpacing.sm),
+            const Divider(height: 1, color: AppColors.divider),
+            const SizedBox(height: AppSpacing.md),
+            Text('Booking Details', style: AppText.bodyStrong),
+            const SizedBox(height: AppSpacing.xs),
+            _InfoRow(
+              icon: Icons.person_outline_rounded,
+              text: name.isEmpty ? '—' : name,
+            ),
+            const SizedBox(height: AppSpacing.xs),
+            _InfoRow(
+              icon: Icons.mail_outline_rounded,
+              text: _text(_row['email']),
+            ),
+            const SizedBox(height: AppSpacing.xs),
+            _InfoRow(icon: Icons.phone_outlined, text: _text(_row['phone'])),
+            const SizedBox(height: AppSpacing.xs),
+            _InfoRow(
+              icon: Icons.calendar_today_rounded,
+              text: _text(_row['eventDate']),
+            ),
+            const SizedBox(height: AppSpacing.md),
+            Text('Quotation Details', style: AppText.bodyStrong),
+            const SizedBox(height: AppSpacing.xs),
+            _LabelRow(
+              label: 'Quote Price',
+              value: _price != null ? '₹ $_price' : 'Not provided',
+            ),
+            _LabelRow(
+              label: 'Valid Till',
+              value: _text(_quote['validTill'], 'N/A'),
+            ),
+            if (_text(_quote['message'], '').isNotEmpty) ...[
+              const SizedBox(height: AppSpacing.xs),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(AppSpacing.md),
+                decoration: BoxDecoration(
+                  color: AppColors.blush,
+                  borderRadius: AppRadii.rMd,
+                ),
+                child: Text(
+                  _text(_quote['message'], ''),
+                  style: AppText.bodySm,
+                ),
+              ),
+            ],
+            // As the web's WeddingServicesPanel: both boxes sit in the
+            // expanded card whatever the status; each decides inside what it
+            // can offer (the payment box shows the server's "confirm the
+            // quotation first" note until it is accepted).
+            const SizedBox(height: AppSpacing.md),
+            PriceNegotiationBox(
+              key: ValueKey('negotiation-$_requestId-$_dealVersion'),
+              requestId: _requestId,
+              quotePrice: _price,
+              status: _row['status'],
+              onChanged: _onDealChanged,
+            ),
+            const SizedBox(height: AppSpacing.md),
+            DealPaymentBox(
+              key: ValueKey('payment-$_requestId-$_dealVersion'),
+              requestId: _requestId,
+              onChanged: _onDealChanged,
+            ),
+          ],
+          const SizedBox(height: AppSpacing.md),
+          const Divider(height: 1, color: AppColors.divider),
+          const SizedBox(height: AppSpacing.md),
+          Row(
+            children: [
+              Expanded(
+                child: PremiumButton.outlined(
+                  label: _open ? 'Show Less' : 'Show More',
+                  icon: _open
+                      ? Icons.keyboard_arrow_up_rounded
+                      : Icons.keyboard_arrow_down_rounded,
+                  size: PremiumButtonSize.small,
+                  onPressed: () => setState(() => _open = !_open),
+                ),
+              ),
+              if (_canAccept) ...[
+                const SizedBox(width: AppSpacing.sm),
+                Expanded(
+                  child: PremiumButton(
+                    label: _accepting ? 'Confirming…' : 'Accept',
+                    icon: Icons.check_rounded,
+                    size: PremiumButtonSize.small,
+                    onPressed: _accepting ? null : _accept,
+                  ),
+                ),
+              ],
+              if (widget.status.key != 'cancelled') ...[
+                const SizedBox(width: AppSpacing.sm),
+                Expanded(
+                  child: PremiumButton(
+                    label: _cancelling ? 'Cancelling…' : 'Cancel',
+                    icon: Icons.block_rounded,
+                    variant: PremiumButtonVariant.danger,
+                    size: PremiumButtonSize.small,
+                    onPressed: _cancelling ? null : _cancel,
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// "Label   value" line used on the service card.
+class _LabelRow extends StatelessWidget {
+  const _LabelRow({required this.label, required this.value});
+
+  final String label;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 3),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(
+            width: 92,
+            child: Text(
+              label,
+              style: AppText.caption.copyWith(color: AppColors.textTertiary),
+            ),
+          ),
+          Expanded(
+            child: Text(
+              value,
+              style: AppText.bodySm.copyWith(color: AppColors.textPrimary),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -789,6 +1259,20 @@ class _HotelPanel extends StatelessWidget {
             (label: 'Booked', value: _day(row['createdAt'])),
           ],
           price: _money(row['amount'], row['currency']),
+          // The web's HotelPanel: "Confirm & Pay" on a held room, otherwise
+          // "View Details"; "Voucher" once confirmed.
+          actions: _TravelActions(
+            openLabel: status.key == 'hold' ? 'Confirm & Pay' : 'View Details',
+            openPage: (api) => HotelBookingDetailPage(
+              api: api,
+              booking: TravelBooking.fromHotelRow(row),
+            ),
+            canOpen: _text(row['bookingId'], '').isNotEmpty,
+            downloadLabel: status.key == 'confirmed' ? 'Voucher' : null,
+            download: (api) =>
+                api.downloadHotelVoucher(row['bookingId'].toString()),
+            downloadError: 'Could not download that voucher. Please try again.',
+          ),
         );
       },
     );
@@ -837,6 +1321,24 @@ class _FlightPanel extends StatelessWidget {
             ),
           ],
           price: _money(row['price']),
+          // The web's FlightPanel: "Pay & Confirm" on a held fare, otherwise
+          // "View Details"; "Invoice" when a Razorpay order exists.
+          actions: _TravelActions(
+            openLabel: status.key == 'hold' ? 'Pay & Confirm' : 'View Details',
+            openPage: (api) => FlightBookingDetailPage(
+              api: api,
+              booking: TravelBooking.fromFlightRow(row),
+            ),
+            canOpen: _text(row['order_id'], '').isNotEmpty,
+            downloadLabel: _text(row['razorpay_order_id'], '').isNotEmpty
+                ? 'Invoice'
+                : null,
+            download: (api) => api.downloadFlightInvoice(
+              row['razorpay_order_id'].toString(),
+              invoiceNumber: _text(row['order_id'], ''),
+            ),
+            downloadError: 'Could not download that invoice. Please try again.',
+          ),
         );
       },
     );
@@ -905,21 +1407,50 @@ class _InsurancePanel extends StatelessWidget {
           typeLabel: 'Insurance',
           status: status,
           title: _text(row['plan_label'], 'Insurance Plan'),
-          subtitle: _text(row['insurer'], ''),
+          // subtitle: _text(row['insurer'], ''),
+          // The raw insurer code ("ABHI"); the web shows its name.
+          subtitle: insurerLabelFor(_text(row['insurer'], '')),
           rows: [
-            (label: 'Cover', value: _money(row['coverage_amount'])),
-            (label: 'Region', value: _text(row['region_name'])),
+            // (label: 'Cover', value: _money(row['coverage_amount'])),
+            // (label: 'Region', value: _text(row['region_name'])),
+            // coverage_amount is the plan's text label (e.g. "$50,000"), not a
+            // number, so _money() always gave "—". The web's InsurancePanel
+            // prints it as text, joined with the region.
+            (
+              label: 'Cover',
+              value: _insuranceCover(row['coverage_amount'], row['region_name']),
+            ),
             (
               label: 'Valid',
               value: '${_day(row['start_date'])} – ${_day(row['end_date'])}',
             ),
-            (
-              label: 'Travellers',
-              value: travellers == null ? '—' : '$travellers',
-            ),
+            // (
+            //   label: 'Travellers',
+            //   value: travellers == null ? '—' : '$travellers',
+            // ),
+            (label: 'Travellers', value: _travellerCount(travellers)),
             (label: 'Policy', value: _text(row['tripjack_booking_id'])),
           ],
           price: _money(row['amount'], row['currency']),
+          // The web's InsurancePanel: "View Policy" (disabled with no policy
+          // id), and "Policy PDF" once the policy is issued.
+          actions: _TravelActions(
+            openLabel: 'View Policy',
+            openPage: (api) => InsuranceBookingDetailPage(
+              api: api,
+              bookingId: row['tripjack_booking_id'].toString(),
+            ),
+            canOpen: _text(row['tripjack_booking_id'], '').isNotEmpty,
+            downloadLabel:
+                status.key == 'confirmed' &&
+                    _text(row['tripjack_booking_id'], '').isNotEmpty
+                ? 'Policy PDF'
+                : null,
+            download: (api) => api.downloadInsurancePolicy(
+              row['tripjack_booking_id'].toString(),
+            ),
+            downloadError: 'Could not download that policy. Please try again.',
+          ),
         );
       },
     );
@@ -1003,7 +1534,9 @@ class _ShopOrderCardState extends State<_ShopOrderCard> {
     final placedAt = widget.order["placedAt"]?.toString();
     if (placedAt == null || placedAt.isEmpty) return 'Date not set';
     try {
-      return DateFormat('EEE, d MMM yyyy').format(DateTime.parse(placedAt));
+      // return DateFormat('EEE, d MMM yyyy').format(DateTime.parse(placedAt));
+      return DateFormat('EEE, d MMM yyyy')
+          .format(DateTime.parse(placedAt).toLocal());
     } catch (_) {
       return placedAt;
     }
@@ -1403,6 +1936,87 @@ class _InfoRow extends StatelessWidget {
 /// The web's cab card actions: View Details (by the invoice row's `id`) and
 /// the Invoice PDF (by its Razorpay `orderId`), each shown only when that id
 /// is present.
+/// Buttons under a hotel / flight / insurance card, as the web's panels have
+/// them: one that opens the booking (the app's own detail page) and an
+/// optional document download (voucher, invoice, policy PDF).
+class _TravelActions extends StatefulWidget {
+  const _TravelActions({
+    required this.openLabel,
+    required this.openPage,
+    required this.canOpen,
+    required this.download,
+    required this.downloadError,
+    this.downloadLabel,
+  });
+
+  final String openLabel;
+  final Widget Function(HoneymoonApi api) openPage;
+
+  /// False when the row has no id to open — the button shows disabled.
+  final bool canOpen;
+
+  /// Null hides the download button.
+  final String? downloadLabel;
+  final Future<String> Function(HoneymoonApi api) download;
+  final String downloadError;
+
+  @override
+  State<_TravelActions> createState() => _TravelActionsState();
+}
+
+class _TravelActionsState extends State<_TravelActions> {
+  bool _downloading = false;
+
+  Future<void> _open() async {
+    final api = HoneymoonApi();
+    try {
+      await Navigator.push(
+        context,
+        MaterialPageRoute(builder: (_) => widget.openPage(api)),
+      );
+    } finally {
+      api.dispose();
+    }
+  }
+
+  Future<void> _download() async {
+    if (_downloading) return;
+    setState(() => _downloading = true);
+    final api = HoneymoonApi();
+    try {
+      final path = await widget.download(api);
+      await OpenFilex.open(path);
+    } catch (_) {
+      if (mounted) AppSnackbar.error(context, widget.downloadError);
+    } finally {
+      api.dispose();
+      if (mounted) setState(() => _downloading = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Wrap(
+      spacing: AppSpacing.xs,
+      children: [
+        PremiumButton.text(
+          label: widget.openLabel,
+          icon: Icons.visibility_outlined,
+          size: PremiumButtonSize.small,
+          onPressed: widget.canOpen ? _open : null,
+        ),
+        if (widget.downloadLabel != null)
+          PremiumButton.text(
+            label: _downloading ? 'Downloading…' : widget.downloadLabel!,
+            icon: Icons.download_rounded,
+            size: PremiumButtonSize.small,
+            onPressed: _downloading ? null : _download,
+          ),
+      ],
+    );
+  }
+}
+
 class _CabActions extends StatefulWidget {
   const _CabActions({required this.row});
 

@@ -24,6 +24,12 @@ List<String> _stringList(dynamic value) => asList(
   value,
 ).map((e) => asString(e).trim()).where((e) => e.isNotEmpty).toList();
 
+/// A policy note the supplier may send as a string or as a list of lines.
+/// asString on a list printed "[Excess luggage ...]" with the brackets.
+String _policyText(dynamic value) => value is List
+    ? _stringList(value).join('\n')
+    : asString(value);
+
 List<dynamic> _cancellationRules(CabQuote quote) =>
     asList(readKey(quote.policies, 'cancellationPolicy'));
 
@@ -86,7 +92,10 @@ final List<_CompareRow> _compareRows = [
   _CompareRow(
     Icons.luggage_rounded,
     'Luggage capacity',
-    (q) => '${q.luggage > 0 ? q.luggage : '-'} bags',
+    // (q) => '${q.luggage >= 0 ? q.luggage : '-'} bags',
+    (q) => q.luggage == 1
+        ? '1 bag'
+        : '${q.luggage >= 0 ? q.luggage : '-'} bags',
   ),
   _CompareRow(
     Icons.directions_car_rounded,
@@ -429,7 +438,8 @@ class _CabPolicySheetState extends State<_CabPolicySheet> {
                   0 => _inclusions(),
                   1 => _cancellation(),
                   2 => _note(
-                    asString(readKey(widget.quote.policies, 'amendmentPolicy')),
+                    // asString(readKey(widget.quote.policies, 'amendmentPolicy')),
+                    _policyText(readKey(widget.quote.policies, 'amendmentPolicy')),
                     // The fallback names our own contact details, not the
                     // supplier's — amendments are handled by us.
                     'Please contact us at $_supportPhone or $_supportEmail for '
@@ -437,7 +447,8 @@ class _CabPolicySheetState extends State<_CabPolicySheet> {
                     'charges may apply.',
                   ),
                   _ => _note(
-                    asString(readKey(widget.quote.policies, 'baggagePolicy')),
+                    // asString(readKey(widget.quote.policies, 'baggagePolicy')),
+                    _policyText(readKey(widget.quote.policies, 'baggagePolicy')),
                     'Excess luggage requires guests to either arrange a '
                     'separate vehicle or upgrade the vehicle in advance.',
                   ),

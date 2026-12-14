@@ -1167,25 +1167,56 @@ class ChatService {
   // --------------------------
   // 2️⃣ FETCH MESSAGES
   // --------------------------
-  static Future<List<dynamic>> fetchMessages(int conversationId) async {
+  // static Future<List<dynamic>> fetchMessages(int conversationId) async {
+  //   final url = Uri.parse("$baseUrl/conversations/$conversationId/messages");
+  //
+  //   debugPrint("➡ GET Messages: $url");
+  //
+  //   final res = await http.get(url, headers: await _headers());
+  //
+  //   debugPrint("⬅ STATUS → ${res.statusCode}");
+  //   if (kDebugMode) debugPrint("⬅ RAW MESSAGES → ${res.body}");
+  //
+  //   if (res.statusCode != 200) return [];
+  //
+  //   final js = jsonDecode(res.body);
+  //
+  //   if (js is List) return js;
+  //   if (js["messages"] is List) return js["messages"];
+  //   if (js["data"] is List) return js["data"];
+  //
+  //   return [];
+  // }
+  static Future<List<dynamic>> fetchMessages(int conversationId) async =>
+      await tryFetchMessages(conversationId) ?? [];
+
+  /// Same as [fetchMessages] but returns null when the request fails
+  /// (non-200, bad JSON, no network), so the screen can keep what it
+  /// already shows instead of wiping the chat on one bad poll.
+  static Future<List<dynamic>?> tryFetchMessages(int conversationId) async {
     final url = Uri.parse("$baseUrl/conversations/$conversationId/messages");
 
     debugPrint("➡ GET Messages: $url");
 
-    final res = await http.get(url, headers: await _headers());
+    try {
+      final res = await http.get(url, headers: await _headers());
 
-    debugPrint("⬅ STATUS → ${res.statusCode}");
-    if (kDebugMode) debugPrint("⬅ RAW MESSAGES → ${res.body}");
+      debugPrint("⬅ STATUS → ${res.statusCode}");
+      if (kDebugMode) debugPrint("⬅ RAW MESSAGES → ${res.body}");
 
-    if (res.statusCode != 200) return [];
+      if (res.statusCode != 200) return null;
 
-    final js = jsonDecode(res.body);
+      final js = jsonDecode(res.body);
 
-    if (js is List) return js;
-    if (js["messages"] is List) return js["messages"];
-    if (js["data"] is List) return js["data"];
+      if (js is List) return js;
+      if (js is Map && js["messages"] is List) return js["messages"];
+      if (js is Map && js["data"] is List) return js["data"];
 
-    return [];
+      return [];
+    } catch (e) {
+      debugPrint("⚠️ fetchMessages failed: $e");
+      return null;
+    }
   }
 
   // --------------------------
@@ -1379,26 +1410,80 @@ class _ChatPageState extends State<ChatPage> {
 
     debugPrint("✅ Conversation ID = $conversationId");
 
+    if (!mounted) return;
+
     await fetchMessages();
 
+    // timer = Timer.periodic(const Duration(seconds: 2), (_) {
+    //   fetchMessages();
+    // });
+    // initChat() runs again after "Go to Profile", which used to start a
+    // second timer on top of the first one (polls stacked up each time).
+    timer?.cancel();
+    if (!mounted) return;
     timer = Timer.periodic(const Duration(seconds: 2), (_) {
       fetchMessages();
+    });
+  }
+
+  bool _fetching = false;
+  // Set when the user sends a message, so the next successful fetch shows it
+  // even if that fetch was the timer's rather than sendMsg's own.
+  bool _scrollAfterSend = false;
+
+  /// True when the list is already at (or very close to) the bottom, so a
+  /// new message can follow the user down without yanking them away from
+  /// older messages they scrolled up to read.
+  bool get _isNearBottom {
+    if (!scroll.hasClients) return true;
+    final pos = scroll.position;
+    return pos.maxScrollExtent - pos.pixels < 120;
+  }
+
+  void _scrollToBottom() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !scroll.hasClients) return;
+      scroll.jumpTo(scroll.position.maxScrollExtent);
     });
   }
 
   //----------------------------------------------------------------------
   // FETCH MESSAGES + FIRST TIME LOGIC
   //----------------------------------------------------------------------
-  Future<void> fetchMessages() async {
+  Future<void> fetchMessages({bool forceScroll = false}) async {
     if (conversationId == null) return;
+    // A slow response could overlap the next 2s tick; skip instead of
+    // piling up requests.
+    if (_fetching) return;
+    _fetching = true;
 
     debugPrint("🔄 fetchMessages() conversationId=$conversationId");
 
-    final result = await ChatService.fetchMessages(conversationId!);
+    // final result = await ChatService.fetchMessages(conversationId!);
+    final List<dynamic>? fetched;
+    try {
+      fetched = await ChatService.tryFetchMessages(conversationId!);
+    } finally {
+      _fetching = false;
+    }
+    if (!mounted) return;
+    // A failed poll used to return [] and blank the whole chat until the
+    // next good one. Keep what is on screen instead.
+    if (fetched == null) return;
+    final List<dynamic> result = fetched;
 
     bool isFirstTimeChat = messages.isEmpty && result.isEmpty;
 
+    // setState(() => messages = result);
+    final bool firstLoad = messages.isEmpty;
+    final bool hasNew = result.length > messages.length;
+    final bool wasNearBottom = _isNearBottom;
     setState(() => messages = result);
+    if (forceScroll || _scrollAfterSend ||
+        (hasNew && (firstLoad || wasNearBottom))) {
+      _scrollAfterSend = false;
+      _scrollToBottom();
+    }
 
     //-------------------------------------------------------------
     // FIRST TIME CHAT → Check profile → Send pricing + template
@@ -1408,6 +1493,7 @@ class _ChatPageState extends State<ChatPage> {
       debugPrint("✨ First-time chat detected");
 
       final complete = await isProfileComplete();
+      if (!mounted) return;
       if (!complete) {
         await showProfilePopup();
         return;
@@ -1421,11 +1507,14 @@ class _ChatPageState extends State<ChatPage> {
     //-------------------------------------------------------------
     // Auto-scroll to bottom
     //-------------------------------------------------------------
-    Future.delayed(const Duration(milliseconds: 200), () {
-      if (scroll.hasClients) {
-        scroll.jumpTo(scroll.position.maxScrollExtent);
-      }
-    });
+    // This jumped to the bottom on EVERY 2s poll, so the user could never
+    // scroll up to read older messages. Scrolling now happens above, only
+    // when a new message arrives (or after the user sends one).
+    // Future.delayed(const Duration(milliseconds: 200), () {
+    //   if (scroll.hasClients) {
+    //     scroll.jumpTo(scroll.position.maxScrollExtent);
+    //   }
+    // });
   }
 
   //----------------------------------------------------------------------
@@ -1528,7 +1617,9 @@ class _ChatPageState extends State<ChatPage> {
       message: text,
     );
 
-    fetchMessages();
+    // fetchMessages();
+    _scrollAfterSend = true;
+    fetchMessages(forceScroll: true);
   }
 
   //----------------------------------------------------------------------
@@ -1544,6 +1635,9 @@ class _ChatPageState extends State<ChatPage> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
+        // Moments+ style pink bar (theme default was a white bar).
+        backgroundColor: Colors.transparent,
+        flexibleSpace: const BrandAppBarBackground(),
         title: Text(widget.otherName),
       ),
       body: Column(
@@ -1556,11 +1650,34 @@ class _ChatPageState extends State<ChatPage> {
               controller: scroll,
               itemCount: messages.length,
               itemBuilder: (context, i) {
-                final msg = messages[i];
-                final isMe = msg["senderId"] == widget.currentUid;
+                // final msg = messages[i];
+                // final isMe = msg["senderId"] == widget.currentUid;
+                //
+                // final time = DateFormat("hh:mm a")
+                //     .format(DateTime.parse(msg["createdAt"]));
+                final raw = messages[i];
+                final Map msg = raw is Map ? raw : const {};
 
-                final time = DateFormat("hh:mm a")
-                    .format(DateTime.parse(msg["createdAt"]));
+                // Website (Messages.jsx) decides the side by senderType.
+                // Comparing senderId alone put a vendor's reply on the user's
+                // side whenever the vendor's id equalled this user's id
+                // (users and vendors are separate tables, so ids collide).
+                final senderType =
+                    (msg["senderType"] ?? "").toString().toLowerCase();
+                final isMe = senderType.isNotEmpty
+                    ? senderType == "user"
+                    : msg["senderId"]?.toString() ==
+                        widget.currentUid.toString();
+
+                final text =
+                    (msg["message"] ?? msg["text"] ?? "").toString();
+
+                // Server sends UTC; show it in the phone's time zone.
+                final createdAt =
+                    DateTime.tryParse((msg["createdAt"] ?? "").toString());
+                final time = createdAt == null
+                    ? ""
+                    : DateFormat("hh:mm a").format(createdAt.toLocal());
 
                 return Align(
                   alignment:
@@ -1577,7 +1694,8 @@ class _ChatPageState extends State<ChatPage> {
                       crossAxisAlignment: CrossAxisAlignment.end,
                       children: [
                         Text(
-                          msg["message"],
+                          // msg["message"],
+                          text,
                           style: TextStyle(
                             color: isMe ? Colors.white : Colors.black,
                             fontSize: 15,

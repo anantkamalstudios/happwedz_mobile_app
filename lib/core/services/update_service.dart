@@ -40,7 +40,12 @@ const String kStoreCountry = 'in';
 /// Left null until the app is actually on the App Store: with it set, the
 /// store page opens directly by id; without it, the lookup falls back to the
 /// bundle identifier from the running binary.
-const String? kAppStoreId = null;
+// const String? kAppStoreId = null;
+// Live on the App Store (apps.apple.com/app/happy-wedz/id6756042192),
+// set 2026-12-14.
+// Kept nullable so [UpdateService.appStoreUrl] still handles "not set".
+// ignore: unnecessary_nullable_for_final_variable_declarations
+const String? kAppStoreId = '6756042192';
 
 class UpdateStatus {
   const UpdateStatus._({
@@ -269,4 +274,12 @@ class UpdateService {
     return 'https://apps.apple.com/$kStoreCountry/search?term='
         '${Uri.encodeQueryComponent(bundleId)}';
   }
+
+  /// Store link to share with friends ("Share App"): the App Store listing
+  /// on iPhone/iPad, the Play listing everywhere else. [platform] is for
+  /// tests; it defaults to the platform the app is running on.
+  static String shareUrl(String appId, {TargetPlatform? platform}) =>
+      (platform ?? defaultTargetPlatform) == TargetPlatform.iOS
+          ? appStoreUrl(appId)
+          : playStoreUrl(appId);
 }

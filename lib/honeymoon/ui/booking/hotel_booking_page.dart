@@ -696,7 +696,8 @@ class _HotelBookingPageState extends State<HotelBookingPage> {
 
   Future<void> _pay() async {
     if (_submitting || _bookingId.isEmpty) return;
-    FocusScope.of(context).unfocus();
+    // FocusScope.of(context).unfocus(); // left the field in the page's focus history, so it refocused (keyboard up) when the next picker/page closed
+    FocusManager.instance.primaryFocus?.unfocus();
     if (!await _ensureSession() || !mounted) return;
     if (!_validate()) {
       AppSnackbar.error(context, 'Please complete the highlighted details.');
@@ -939,7 +940,8 @@ class _HotelBookingPageState extends State<HotelBookingPage> {
 
   Future<void> _hold() async {
     if (_submitting || _bookingId.isEmpty) return;
-    FocusScope.of(context).unfocus();
+    // FocusScope.of(context).unfocus(); // left the field in the page's focus history, so it refocused (keyboard up) when the next picker/page closed
+    FocusManager.instance.primaryFocus?.unfocus();
     if (!await _ensureSession() || !mounted) return;
     if (!_validate()) {
       AppSnackbar.error(context, 'Please complete the highlighted details.');
@@ -1086,14 +1088,16 @@ class _HotelBookingPageState extends State<HotelBookingPage> {
           children: [
             Text(
               'Review your booking',
-              style: AppText.cardTitle,
+              // style: AppText.cardTitle, // white on the pink app bar
+              style: AppText.cardTitle.copyWith(color: Colors.white),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
             ),
             Text(
               '${formatTripDate(widget.query.checkIn)} – '
               '${formatTripDate(widget.query.checkOut)}',
-              style: AppText.caption,
+              // style: AppText.caption, // white on the pink app bar
+              style: AppText.caption.copyWith(color: Colors.white70),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
             ),
@@ -1507,6 +1511,12 @@ class _HotelBookingPageState extends State<HotelBookingPage> {
                 label: Text(corporate ? 'Corporate PAN' : 'Personal PAN'),
                 selected: _corporatePan == corporate,
                 selectedColor: AppColors.pinkSurface,
+                // Theme gives selected chips white text (meant for the dark pink
+                // fill); on this light pink fill it was unreadable.
+                labelStyle: AppText.labelSm.copyWith(
+                  color: (_corporatePan == corporate) ? AppColors.primary : AppColors.textPrimary,
+                ),
+                checkmarkColor: AppColors.primary,
                 onSelected: _submitting
                     ? null
                     : (_) => setState(() => _corporatePan = corporate),

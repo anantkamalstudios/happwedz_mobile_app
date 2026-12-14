@@ -492,56 +492,115 @@ class _SegmentTabs extends StatelessWidget {
   final String Function(String) countFor;
   final ValueChanged<String> onPick;
 
+  // @override
+  // Widget build(BuildContext context) {
+  //   return SizedBox(
+  //     height: 52,
+  //     child: ListView.separated(
+  //       scrollDirection: Axis.horizontal,
+  //       itemCount: segments.length,
+  //       separatorBuilder: (_, __) => const SizedBox(width: AppSpacing.sm),
+  //       itemBuilder: (context, i) {
+  //         final segment = segments[i];
+  //         final selected = segment.id == active;
+  //         return Pressable(
+  //           onTap: () => onPick(segment.id),
+  //           borderRadius: AppRadii.rMd,
+  //           child: Container(
+  //             padding: const EdgeInsets.symmetric(
+  //               horizontal: AppSpacing.md,
+  //               vertical: AppSpacing.sm,
+  //             ),
+  //             decoration: BoxDecoration(
+  //               color: selected ? AppColors.blush : AppColors.surface,
+  //               borderRadius: AppRadii.rMd,
+  //               border: Border.all(
+  //                 color: selected ? AppColors.primary : AppColors.divider,
+  //               ),
+  //             ),
+  //             child: Column(
+  //               mainAxisAlignment: MainAxisAlignment.center,
+  //               crossAxisAlignment: CrossAxisAlignment.start,
+  //               children: [
+  //                 Text(
+  //                   segment.label,
+  //                   style: AppText.bodySm.copyWith(
+  //                     fontWeight: FontWeight.w600,
+  //                     color: selected
+  //                         ? AppColors.primaryDeep
+  //                         : AppColors.textPrimary,
+  //                   ),
+  //                 ),
+  //                 Text(
+  //                   countFor(segment.id),
+  //                   style: AppText.caption.copyWith(
+  //                     color: AppColors.textTertiary,
+  //                   ),
+  //                 ),
+  //               ],
+  //             ),
+  //           ),
+  //         );
+  //       },
+  //     ),
+  //   );
+  // }
+
+  // A fixed 52px row was 1px short of the tab (padding + border + two
+  // lines of text) — "BOTTOM OVERFLOWED BY 1.00 PIXELS" — and worse with a
+  // larger system font. The tabs now size to their content.
   @override
   Widget build(BuildContext context) {
-    return SizedBox(
-      height: 52,
-      child: ListView.separated(
-        scrollDirection: Axis.horizontal,
-        itemCount: segments.length,
-        separatorBuilder: (_, __) => const SizedBox(width: AppSpacing.sm),
-        itemBuilder: (context, i) {
-          final segment = segments[i];
-          final selected = segment.id == active;
-          return Pressable(
-            onTap: () => onPick(segment.id),
-            borderRadius: AppRadii.rMd,
-            child: Container(
-              padding: const EdgeInsets.symmetric(
-                horizontal: AppSpacing.md,
-                vertical: AppSpacing.sm,
-              ),
-              decoration: BoxDecoration(
-                color: selected ? AppColors.blush : AppColors.surface,
-                borderRadius: AppRadii.rMd,
-                border: Border.all(
-                  color: selected ? AppColors.primary : AppColors.divider,
-                ),
-              ),
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    segment.label,
-                    style: AppText.bodySm.copyWith(
-                      fontWeight: FontWeight.w600,
-                      color: selected
-                          ? AppColors.primaryDeep
-                          : AppColors.textPrimary,
-                    ),
-                  ),
-                  Text(
-                    countFor(segment.id),
-                    style: AppText.caption.copyWith(
-                      color: AppColors.textTertiary,
-                    ),
-                  ),
-                ],
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          for (var i = 0; i < segments.length; i++) ...[
+            if (i > 0) const SizedBox(width: AppSpacing.sm),
+            _tab(segments[i]),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _tab(AddOnSegment segment) {
+    final selected = segment.id == active;
+    return Pressable(
+      onTap: () => onPick(segment.id),
+      borderRadius: AppRadii.rMd,
+      child: Container(
+        padding: const EdgeInsets.symmetric(
+          horizontal: AppSpacing.md,
+          vertical: AppSpacing.sm,
+        ),
+        decoration: BoxDecoration(
+          color: selected ? AppColors.blush : AppColors.surface,
+          borderRadius: AppRadii.rMd,
+          border: Border.all(
+            color: selected ? AppColors.primary : AppColors.divider,
+          ),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              segment.label,
+              maxLines: 1,
+              style: AppText.bodySm.copyWith(
+                fontWeight: FontWeight.w600,
+                color: selected ? AppColors.primaryDeep : AppColors.textPrimary,
               ),
             ),
-          );
-        },
+            Text(
+              countFor(segment.id),
+              maxLines: 1,
+              style: AppText.caption.copyWith(color: AppColors.textTertiary),
+            ),
+          ],
+        ),
       ),
     );
   }

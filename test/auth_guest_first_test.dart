@@ -95,7 +95,13 @@ void main() {
       await startSignedIn();
       final epoch = AuthSession.instance.sessionEpoch;
       SharedPreferences.setMockInitialValues(
-        _validSession(savedAt: DateTime.now().subtract(const Duration(days: 3)))
+        // _validSession(savedAt: DateTime.now().subtract(const Duration(days: 3)))
+        // Logins last 30 days now; go one day past whatever the limit is.
+        _validSession(
+          savedAt: DateTime.now().subtract(
+            const Duration(days: AuthSession.tokenExpiryDays + 1),
+          ),
+        )
           ..['favourite_vendors'] = <String>['7'],
       );
       await AuthSession.instance.refresh();
@@ -253,6 +259,13 @@ void main() {
       );
       await tester.pumpAndSettle();
 
+      // Shaadi AI moved down the reordered More list (9th), below the fold.
+      await tester.scrollUntilVisible(
+        find.text('Shaadi AI'),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Shaadi AI'));
       await tester.pump();
       await tester.pumpAndSettle();

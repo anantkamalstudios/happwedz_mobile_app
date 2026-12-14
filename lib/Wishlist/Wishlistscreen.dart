@@ -230,6 +230,8 @@ class _FavouritesPageState extends State<FavouritesPage> {
                       ),
                       onPressed: _browseVendors,
                     ),
+                    // Client report (2026-12-11): no way back to Home.
+                    const HomeIconButton(color: AppColors.textOnPrimary),
                   ],
                 ),
               ),

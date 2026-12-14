@@ -742,13 +742,15 @@ class _FlightBookingPageState extends State<FlightBookingPage> {
             children: [
               Text(
                 '${widget.trip.from.code} → ${widget.trip.to.code}',
-                style: AppText.cardTitle,
+                // style: AppText.cardTitle, // white on the pink app bar
+                style: AppText.cardTitle.copyWith(color: Colors.white),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
               ),
               Text(
                 widget.trip.travellerSummary,
-                style: AppText.caption,
+                // style: AppText.caption, // white on the pink app bar
+                style: AppText.caption.copyWith(color: Colors.white70),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
               ),

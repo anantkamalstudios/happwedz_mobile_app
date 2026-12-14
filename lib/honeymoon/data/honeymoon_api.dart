@@ -471,15 +471,22 @@ class HoneymoonApi {
   /// This is the only autosuggest the web's `HotelSearchForm` calls; it
   /// replaced the separate `city-regions` + `static-hotels/search` pair, and
   /// its rows carry the region ids the search payload needs.
+  ///
+  /// CLIENT FIX (2026-12-11, "only Indian hotels visible"): the app always
+  /// sent `selectedCountry=INDIA`, so "Dubai" or "Bali" found nothing. The web
+  /// (`HotelSearchForm.jsx`) now sends no country filter at all; `country` is
+  /// only sent when a caller passes one explicitly.
   Future<List<HoneymoonDestination>> suggestHotels(
     String keyword, {
-    String country = 'INDIA',
+    // String country = 'INDIA',
+    String? country,
     int limit = 20,
   }) async {
     if (keyword.trim().length < 2) return const [];
     final json = await _get('hotels/suggestions', {
       'keyword': keyword.trim(),
-      'selectedCountry': country,
+      // 'selectedCountry': country,
+      if (country != null && country.isNotEmpty) 'selectedCountry': country,
       'limit': limit,
     });
 
@@ -807,6 +814,120 @@ class HoneymoonApi {
       'items',
       'payload',
     ]).map(FlightLocation.fromJson).where((l) => l.code.isNotEmpty).toList();
+  }
+
+  /// `GET /Flight_booking/popular-routes` — flightApi.js `getPopularRoutes`.
+  ///
+  /// Checked live 2026-12-12: the server answers 404 `{"success":false,
+  /// "message":"Route not found"}` (with and without a token), and no page of
+  /// the website calls `getPopularRoutes` — the helper is defined and never
+  /// used. So the response shape is unknown; [parsePopularRoutes] reads the
+  /// shapes that are plausible and drops anything it cannot make a route of.
+  /// Callers treat a failure as "no popular routes" and show nothing.
+  Future<List<({FlightLocation from, FlightLocation to})>>
+      fetchPopularRoutes() async {
+    final json = await _get('Flight_booking/popular-routes');
+    _throwIfHandledFailure(json, 'Popular routes are unavailable right now.');
+    return parsePopularRoutes(json);
+  }
+
+  /// Turns a popular-routes body into from/to pairs. Accepts a bare list or
+  /// one under `routes` / `popularRoutes` / `data` / `results` / `items`, and
+  /// per route either nested airports (`from`/`origin`/`source`,
+  /// `to`/`destination`/`dest` as objects) or flat fields (`fromCode`,
+  /// `origin_code`, `fromCity`...), or a `route: "DEL-BOM"` string.
+  static List<({FlightLocation from, FlightLocation to})> parsePopularRoutes(
+    dynamic json,
+  ) {
+    String str(dynamic v) => v == null ? '' : v.toString().trim();
+    String pick(Map m, List<String> keys) {
+      for (final k in keys) {
+        final v = str(m[k]);
+        if (v.isNotEmpty) return v;
+      }
+      return '';
+    }
+
+    FlightLocation? side(Map m, List<String> prefixes) {
+      for (final p in prefixes) {
+        final nested = m[p];
+        if (nested is Map) {
+          final loc = FlightLocation.fromJson(nested);
+          if (loc.code.isNotEmpty) {
+            return loc.name.isNotEmpty
+                ? loc
+                : FlightLocation(
+                    code: loc.code,
+                    name: loc.city.isNotEmpty ? loc.city : loc.code,
+                    city: loc.city,
+                    country: loc.country,
+                  );
+          }
+        }
+      }
+      for (final p in prefixes) {
+        final snake = '${p}_';
+        final code = pick(m, [
+          '${p}Code',
+          '${snake}code',
+          '${p}Iata',
+          '${snake}iata',
+          if (m[p] is! Map) p,
+        ]).toUpperCase();
+        // An IATA code, not a city name sent in the same field.
+        if (!RegExp(r'^[A-Z]{3}$').hasMatch(code)) continue;
+        final city = pick(m, ['${p}City', '${snake}city', '${p}CityName']);
+        final name = pick(m, [
+          '${p}Name',
+          '${snake}name',
+          '${p}Airport',
+          '${snake}airport',
+          '${p}AirportName',
+        ]);
+        return FlightLocation(
+          code: code,
+          name: name.isNotEmpty ? name : (city.isNotEmpty ? city : code),
+          city: city,
+          country: pick(m, ['${p}Country', '${snake}country']),
+        );
+      }
+      return null;
+    }
+
+    final rows = json is List
+        ? json
+        : _unwrapList(json, const [
+            'routes',
+            'popularRoutes',
+            'popular_routes',
+            'data',
+            'results',
+            'items',
+          ]);
+
+    final out = <({FlightLocation from, FlightLocation to})>[];
+    final seen = <String>{};
+    for (final row in rows) {
+      if (row is! Map) continue;
+      var from = side(row, const ['from', 'origin', 'source', 'src']);
+      var to = side(row, const ['to', 'destination', 'dest', 'arrival']);
+      if (from == null || to == null) {
+        final parts = str(row['route'])
+            .split(RegExp(r'\s*(?:-|→|>|\bto\b)\s*', caseSensitive: false));
+        if (parts.length == 2 &&
+            RegExp(r'^[A-Za-z]{3}$').hasMatch(parts[0]) &&
+            RegExp(r'^[A-Za-z]{3}$').hasMatch(parts[1])) {
+          final a = parts[0].toUpperCase();
+          final b = parts[1].toUpperCase();
+          from ??= FlightLocation(code: a, name: a);
+          to ??= FlightLocation(code: b, name: b);
+        }
+      }
+      if (from == null || to == null || from.code == to.code) continue;
+      if (!seen.add('${from.code}-${to.code}')) continue;
+      out.add((from: from, to: to));
+    }
+    return out;
   }
 
   /// `POST /tj/fms/search`. searchQuery built per utils/flightSearchUtils.js.
@@ -2708,17 +2829,57 @@ class HoneymoonApi {
   /// calls this endpoint directly via `axiosInstance`, bypassing `cabApi.js`
   /// entirely. Confirmed live against production (401 unauthenticated, not
   /// 404) before wiring this in.
+  // Future<List<TravelBooking>> fetchCabInvoices() async {
+  //   const path = 'tripjack-cabs/invoices';
+  //   final dynamic json;
+  //   try {
+  //     json = await _get(path);
+  //     _throwIfHandledFailure(json, 'Could not load your cab bookings.');
+  //   } catch (e) {
+  //     _cabLog(path, method: 'GET', error: e);
+  //     rethrow;
+  //   }
+  //   final rows = _unwrapList(json, const ['invoices'])
+  //       .map(TravelBooking.fromCabInvoiceRow)
+  //       .where((b) => b.reference.isNotEmpty)
+  //       .toList();
+  //   _cabLog(path, method: 'GET', summary: '${rows.length} bookings');
+  //   return rows;
+  // }
+
+  /// The endpoint pages its results (default limit 10, which is why only 10
+  /// cabs showed). Backend: send `?limit=20&offset=0`, then offset=20, … and
+  /// stop at `pagination.total`.
+  static const int cabInvoicePageSize = 20;
+
   Future<List<TravelBooking>> fetchCabInvoices() async {
     const path = 'tripjack-cabs/invoices';
-    final dynamic json;
-    try {
-      json = await _get(path);
-      _throwIfHandledFailure(json, 'Could not load your cab bookings.');
-    } catch (e) {
-      _cabLog(path, method: 'GET', error: e);
-      rethrow;
+    final raw = <dynamic>[];
+    var offset = 0;
+    // A hard stop so a server that ignores offset can't loop forever.
+    for (var page = 0; page < 50; page++) {
+      final query = {
+        'limit': '$cabInvoicePageSize',
+        'offset': '$offset',
+      };
+      final dynamic json;
+      try {
+        json = await _get(path, query);
+        _throwIfHandledFailure(json, 'Could not load your cab bookings.');
+      } catch (e) {
+        _cabLog(path, method: 'GET', request: query, error: e);
+        rethrow;
+      }
+      final batch = _unwrapList(json, const ['invoices']);
+      raw.addAll(batch);
+      final totalRaw = _digDynamic(json, ['pagination', 'total']);
+      final int? total = totalRaw == null ? null : asInt(totalRaw);
+      offset += batch.length;
+      final done = batch.isEmpty ||
+          (total != null ? offset >= total : batch.length < cabInvoicePageSize);
+      if (done) break;
     }
-    final rows = _unwrapList(json, const ['invoices'])
+    final rows = raw
         .map(TravelBooking.fromCabInvoiceRow)
         .where((b) => b.reference.isNotEmpty)
         .toList();

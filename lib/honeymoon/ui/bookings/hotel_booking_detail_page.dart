@@ -484,7 +484,15 @@ class _HotelBookingDetailPageState extends State<HotelBookingDetailPage> {
           ),
           for (final guest in s.guests) DetailRow(label: 'Guest', value: guest),
           if (s.createdOn.isNotEmpty)
-            DetailRow(label: 'Booked on', value: s.createdOn),
+            // DetailRow(label: 'Booked on', value: s.createdOn),
+            // Was the raw server string ("2026-12-11T10:23:45.123Z"); the web
+            // shows formatDateTime(createdOn) in local time.
+            DetailRow(
+              label: 'Booked on',
+              value: DateTime.tryParse(s.createdOn) == null
+                  ? s.createdOn
+                  : formatTripDateTime(DateTime.tryParse(s.createdOn)),
+            ),
           if (s.deadline.isNotEmpty && s.isHoldPendingPayment)
             DetailRow(
               label: 'Pay before',

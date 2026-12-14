@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../core/core.dart';
+import '../core/services/update_service.dart' show UpdateService;
 import '../honeymoon/ui/honeymoon_home_page.dart';
 import 'package:happy_wedz/guestlist/guestlist.dart';
 import 'package:share_plus/share_plus.dart';
@@ -21,7 +22,8 @@ import '../packages.dart';
 import '../planning.dart';
 import '../shaadi_ai/ui/shaadi_ai_screen.dart';
 import '../wedding_website/ui/my_wedding_websites_page.dart';
-import '../matrimonial/ui/matrimonial_landing_page.dart';
+// Matrimonial is hidden from the app for now (menu item below is commented).
+// import '../matrimonial/ui/matrimonial_landing_page.dart';
 import '../info_pages/info_pages.dart';
 
 class MoreOptionsScreen extends StatefulWidget {
@@ -80,75 +82,148 @@ class _MoreOptionsScreenState extends State<MoreOptionsScreen> {
                   child: ListView(
                     padding: const EdgeInsets.only(top: 30, bottom: 20),
                     children: [
-                      _buildMenuItem(
-                        icon: Icons.auto_awesome,
-                        title: 'Shaadi AI',
-                        onTap: () => _handleMenuTap(context, 'Shaadi AI'),
-                      ),
-                      _buildMenuItem(
-                        icon: Icons.shop_2,
-                        title: 'Shop',
-                        onTap: () => _handleMenuTap(context, 'Store'),
-                      ),
-                      _buildMenuItem(
-                        icon: Icons.card_travel_rounded,
-                        title: 'Honeymoon',
-                        onTap: () => _handleMenuTap(context, 'Honeymoon'),
-                      ),
-                      _buildMenuItem(
-                        icon: Icons.shopping_bag,
-                        title: 'Budget',
-                        onTap: () => _handleMenuTap(context, 'Budget'),
-                      ),
-                      _buildMenuItem(
-                        icon: Icons.shopping_bag,
-                        title: 'Moments+',
-                        onTap: () => _handleMenuTap(context, 'Movment Plus'),
-                      ),
-                      _buildMenuItem(
-                        icon: Icons.mail_outline,
-                        title: 'E-Invites',
-                        onTap: () => _handleMenuTap(context, 'E-Invites'),
-                      ),
-                      _buildMenuItem(
-                        icon: Icons.language_rounded,
-                        title: 'Wedding Website',
-                        onTap: () => _handleMenuTap(context, 'Wedding Website'),
-                      ),
-                      _buildMenuItem(
-                        icon: Icons.favorite_border,
-                        title: 'Matrimonial',
-                        onTap: () => _handleMenuTap(context, 'Matrimonial'),
-                      ),
-                      _buildMenuItem(
-                        icon: Icons.person,
-                        title: 'Guestlist',
-                        onTap: () => _handleMenuTap(context, 'Guestlist')
-                      ),
-                      _buildMenuItem(
-                        icon: Icons.info_outline,
-                        title: 'Ideas',
-                        onTap: () => _handleMenuTap(context, 'Ideas'),
-                      ),
-                      _buildMenuItem(
-                        icon: Icons.favorite,
-                        title: 'Wishlist',
-                        onTap: () => _handleMenuTap(context, 'Wishlist'),
-                      ),
+                      // Previous order (Shaadi AI, Shop, Honeymoon, Budget, Moments+,
+                      // E-Invites, Wedding Website, Guestlist, Ideas, Wishlist, Inbox,
+                      // My Bookings) with repeated / mismatched icons:
+                      // _buildMenuItem(
+                      //   icon: Icons.auto_awesome,
+                      //   title: 'Shaadi AI',
+                      //   onTap: () => _handleMenuTap(context, 'Shaadi AI'),
+                      // ),
+                      // _buildMenuItem(
+                      //   icon: Icons.shop_2,
+                      //   title: 'Shop',
+                      //   onTap: () => _handleMenuTap(context, 'Store'),
+                      // ),
+                      // _buildMenuItem(
+                      //   icon: Icons.card_travel_rounded,
+                      //   title: 'Honeymoon',
+                      //   onTap: () => _handleMenuTap(context, 'Honeymoon'),
+                      // ),
+                      // _buildMenuItem(
+                      //   icon: Icons.shopping_bag,
+                      //   title: 'Budget',
+                      //   onTap: () => _handleMenuTap(context, 'Budget'),
+                      // ),
+                      // _buildMenuItem(
+                      //   icon: Icons.shopping_bag,
+                      //   title: 'Moments+',
+                      //   onTap: () => _handleMenuTap(context, 'Movment Plus'),
+                      // ),
+                      // _buildMenuItem(
+                      //   icon: Icons.mail_outline,
+                      //   title: 'E-Invites',
+                      //   onTap: () => _handleMenuTap(context, 'E-Invites'),
+                      // ),
+                      // _buildMenuItem(
+                      //   icon: Icons.language_rounded,
+                      //   title: 'Wedding Website',
+                      //   onTap: () => _handleMenuTap(context, 'Wedding Website'),
+                      // ),
+                      // Matrimonial: not offered in the app for now.
+                      // _buildMenuItem(
+                      //   icon: Icons.favorite_border,
+                      //   title: 'Matrimonial',
+                      //   onTap: () => _handleMenuTap(context, 'Matrimonial'),
+                      // ),
+                      // _buildMenuItem(
+                      //   icon: Icons.person,
+                      //   title: 'Guestlist',
+                      //   onTap: () => _handleMenuTap(context, 'Guestlist')
+                      // ),
+                      // _buildMenuItem(
+                      //   icon: Icons.info_outline,
+                      //   title: 'Ideas',
+                      //   onTap: () => _handleMenuTap(context, 'Ideas'),
+                      // ),
+                      // _buildMenuItem(
+                      //   icon: Icons.favorite,
+                      //   title: 'Wishlist',
+                      //   onTap: () => _handleMenuTap(context, 'Wishlist'),
+                      // ),
                       // _buildMenuItem(
                       //   icon: Icons.favorite,
                       //   title: 'Real Wedding',
                       //   onTap: () => _handleMenuTap(context, 'Real Wedding'),
                       // ),
+                      // _buildMenuItem(
+                      //   icon: Icons.inbox,
+                      //   title: 'Inbox',
+                      //   onTap: () => _handleMenuTap(context, 'Inbox'),
+                      // ),
+                      // _buildMenuItem(
+                      //   icon: Icons.rate_review_outlined,
+                      //   title: 'My Bookings',
+                      //   onTap: () => _handleMenuTap(context, 'My Bookings'),
+                      // ),
+                      // Reordered (2026-12-14) to follow planning: account first, then
+                      // planning tools, inspiration, and after-wedding extras. Each item
+                      // now has its own icon (Budget and Moments+ shared a shopping bag).
+                      // — My account —
                       _buildMenuItem(
-                        icon: Icons.inbox,
+                        icon: Icons.receipt_long_rounded,
+                        title: 'My Bookings',
+                        onTap: () => _handleMenuTap(context, 'My Bookings'),
+                      ),
+                      _buildMenuItem(
+                        icon: Icons.favorite_rounded,
+                        title: 'Wishlist',
+                        onTap: () => _handleMenuTap(context, 'Wishlist'),
+                      ),
+                      _buildMenuItem(
+                        icon: Icons.chat_bubble_outline_rounded,
                         title: 'Inbox',
                         onTap: () => _handleMenuTap(context, 'Inbox'),
                       ),
+                      // Planning tools moved to the Planning tab (2026-12-14); hidden here
+                      // so they are not listed twice.
+                      // — Planning tools —
+                      // _buildMenuItem(
+                      //   icon: Icons.account_balance_wallet_outlined,
+                      //   title: 'Budget',
+                      //   onTap: () => _handleMenuTap(context, 'Budget'),
+                      // ),
+                      // _buildMenuItem(
+                      //   icon: Icons.groups_rounded,
+                      //   title: 'Guestlist',
+                      //   onTap: () => _handleMenuTap(context, 'Guestlist'),
+                      // ),
+                      // _buildMenuItem(
+                      //   icon: Icons.mail_outline,
+                      //   title: 'E-Invites',
+                      //   onTap: () => _handleMenuTap(context, 'E-Invites'),
+                      // ),
+                      // _buildMenuItem(
+                      //   icon: Icons.language_rounded,
+                      //   title: 'Wedding Website',
+                      //   onTap: () => _handleMenuTap(context, 'Wedding Website'),
+                      // ),
+                      // — Inspiration —
                       _buildMenuItem(
-                        icon: Icons.rate_review_outlined,
-                        title: 'My Bookings',
-                        onTap: () => _handleMenuTap(context, 'My Bookings'),
+                        icon: Icons.lightbulb_outline_rounded,
+                        title: 'Ideas',
+                        onTap: () => _handleMenuTap(context, 'Ideas'),
+                      ),
+                      _buildMenuItem(
+                        icon: Icons.auto_awesome,
+                        title: 'Shaadi AI',
+                        onTap: () => _handleMenuTap(context, 'Shaadi AI'),
+                      ),
+                      // — After the wedding / extras —
+                      _buildMenuItem(
+                        icon: Icons.photo_library_outlined,
+                        title: 'Moments+',
+                        onTap: () => _handleMenuTap(context, 'Movment Plus'),
+                      ),
+                      _buildMenuItem(
+                        icon: Icons.flight_takeoff_rounded,
+                        title: 'Honeymoon',
+                        onTap: () => _handleMenuTap(context, 'Honeymoon'),
+                      ),
+                      _buildMenuItem(
+                        icon: Icons.shopping_bag_outlined,
+                        title: 'Shop',
+                        onTap: () => _handleMenuTap(context, 'Store'),
                       ),
                       // _buildMenuItem(
                       //   icon: Icons.rate_review_outlined,
@@ -213,46 +288,92 @@ class _MoreOptionsScreenState extends State<MoreOptionsScreen> {
     );
   }
 
+  // Widget _buildAppBar(BuildContext context) {
+  //   return Padding(
+  //     padding: const EdgeInsets.symmetric(
+  //       horizontal: AppSpacing.xl,
+  //       vertical: AppSpacing.lg,
+  //     ),
+  //     child: Row(
+  //       crossAxisAlignment: CrossAxisAlignment.center,
+  //       mainAxisAlignment: MainAxisAlignment.center,
+  //       children: [
+  //         // GestureDetector(
+  //         //   onTap: () => Navigator.pop(context),
+  //         //   child: Container(
+  //         //     padding: const EdgeInsets.all(8),
+  //         //     decoration: BoxDecoration(
+  //         //       color: Colors.white.withValues(alpha: 0.2),
+  //         //       borderRadius: BorderRadius.circular(8),
+  //         //     ),
+  //         //     child: const Icon(
+  //         //       Icons.arrow_back_ios,
+  //         //       color: Colors.white,
+  //         //       size: 18,
+  //         //     ),
+  //         //   ),
+  //         // ),
+  //         // const SizedBox(width: 15),
+  //         // const Text(
+  //         //   'Nashik',
+  //         //   style: TextStyle(
+  //         //     color: Colors.white,
+  //         //     fontSize: 16,
+  //         //     fontWeight: FontWeight.w500,
+  //         //   ),
+  //         // ),
+  //         // const Spacer(),
+  //         // Text(
+  //         //   'More Options',
+  //         //   style: AppText.pageTitle.copyWith(color: AppColors.textOnPrimary),
+  //         // ),
+  //         // Client report (2026-12-11): More had no way back to Home except
+  //         // the bottom bar.
+  //         const HomeIconButton(color: AppColors.textOnPrimary),
+  //         Expanded(
+  //           child: Text(
+  //             'More Options',
+  //             textAlign: TextAlign.center,
+  //             maxLines: 1,
+  //             overflow: TextOverflow.ellipsis,
+  //             style: AppText.pageTitle.copyWith(color: AppColors.textOnPrimary),
+  //           ),
+  //         ),
+  //         const SizedBox(width: 48),
+  //       ],
+  //     ),
+  //   );
+  // }
+
+  // Same app bar as the Vendors tab: toolbar height, centred title, and no
+  // Home icon (removed on request — the bottom bar's Home tab is right
+  // there). A back button shows only if this screen is ever pushed.
   Widget _buildAppBar(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(
-        horizontal: AppSpacing.xl,
-        vertical: AppSpacing.lg,
-      ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.center,
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          // GestureDetector(
-          //   onTap: () => Navigator.pop(context),
-          //   child: Container(
-          //     padding: const EdgeInsets.all(8),
-          //     decoration: BoxDecoration(
-          //       color: Colors.white.withValues(alpha: 0.2),
-          //       borderRadius: BorderRadius.circular(8),
-          //     ),
-          //     child: const Icon(
-          //       Icons.arrow_back_ios,
-          //       color: Colors.white,
-          //       size: 18,
-          //     ),
-          //   ),
-          // ),
-          // const SizedBox(width: 15),
-          // const Text(
-          //   'Nashik',
-          //   style: TextStyle(
-          //     color: Colors.white,
-          //     fontSize: 16,
-          //     fontWeight: FontWeight.w500,
-          //   ),
-          // ),
-          // const Spacer(),
-          Text(
-            'More Options',
-            style: AppText.pageTitle.copyWith(color: AppColors.textOnPrimary),
-          ),
-        ],
+    final canPop = ModalRoute.of(context)?.canPop ?? false;
+    return SizedBox(
+      height: kToolbarHeight,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm),
+        child: Row(
+          children: [
+            if (canPop)
+              const AppBackButton(color: AppColors.textOnPrimary)
+            else
+              const SizedBox(width: 48),
+            Expanded(
+              child: Text(
+                'More Options',
+                textAlign: TextAlign.center,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: AppText.pageTitle.copyWith(
+                  color: AppColors.textOnPrimary,
+                ),
+              ),
+            ),
+            const SizedBox(width: 48),
+          ],
+        ),
       ),
     );
   }
@@ -340,9 +461,9 @@ class _MoreOptionsScreenState extends State<MoreOptionsScreen> {
       case 'Wedding Website':
         Navigator.push(context, MaterialPageRoute(builder: (_) => const MyWeddingWebsitesPage()));
         break;
-      case 'Matrimonial':
-        Navigator.push(context, MaterialPageRoute(builder: (_) => const MatrimonialLandingPage()));
-        break;
+      // case 'Matrimonial':
+      //   Navigator.push(context, MaterialPageRoute(builder: (_) => const MatrimonialLandingPage()));
+      //   break;
         case 'Budget':
         Navigator.push(context, MaterialPageRoute(builder: (_) => BudgetPage()));
         break;
@@ -439,11 +560,17 @@ class _MoreOptionsScreenState extends State<MoreOptionsScreen> {
     if (mounted) AppSnackbar.error(context, 'Could not open the Play Store.');
   }
 
+  /// Store link for the platform the app runs on: App Store on iPhone/iPad,
+  /// Play Store everywhere else.
+  static String get shareAppUrl => UpdateService.shareUrl(_packageName);
+
   void _shareApp() {
     // AUDIT FIX (deprecation): `Share.share` is deprecated in share_plus 12.
     SharePlus.instance.share(
       ShareParams(
-        text: "Hey! Check out this amazing app: $_playStoreUri",
+        // text: "Hey! Check out this amazing app: $_playStoreUri",
+        // Was Play Store only, so iPhone users shared an Android link.
+        text: "Hey! Check out this amazing app: $shareAppUrl",
         subject: "HappyWedz App",
       ),
     );

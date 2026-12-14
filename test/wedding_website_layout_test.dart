@@ -10,12 +10,25 @@
 // circuits to `_initializing = false` immediately when there is nothing to
 // fetch, so this stays a pure widget test.
 
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:happy_wedz/core/core.dart';
 import 'package:happy_wedz/wedding_website/models/wedding_website_models.dart';
+import 'package:happy_wedz/wedding_website/data/wedding_website_api.dart';
 import 'package:happy_wedz/wedding_website/ui/wedding_website_form_page.dart';
+
+// Since 2026-12-11 "create" mode first asks the server for the couple's
+// websites (to open an existing one on the same template, as the web does),
+// so the form is given an API whose list is empty.
+WeddingWebsiteApi _emptyApi() => WeddingWebsiteApi(
+  client: MockClient((_) async => http.Response(jsonEncode(<dynamic>[]), 200)),
+);
 
 const List<double> phoneWidths = [320, 360, 375, 390, 414];
 const double maxTextScale = 1.2;
@@ -56,13 +69,15 @@ void expectNoOverflow(WidgetTester tester, String context) {
 }
 
 void main() {
+  setUp(() => SharedPreferences.setMockInitialValues({}));
+
   for (final template in WeddingWebsiteTemplate.values) {
     for (final width in phoneWidths) {
       testWidgets(
         '${template.label} form renders at ${width}px with no overflow',
         (tester) async {
           await tester.pumpPhone(
-            WeddingWebsiteFormPage(template: template),
+            WeddingWebsiteFormPage(template: template, api: _emptyApi()),
             width: width,
             textScale: maxTextScale,
           );
@@ -78,7 +93,7 @@ void main() {
 
   testWidgets('form survives the keyboard open at the narrowest width', (tester) async {
     await tester.pumpPhone(
-      const WeddingWebsiteFormPage(template: WeddingWebsiteTemplate.royal),
+      WeddingWebsiteFormPage(template: WeddingWebsiteTemplate.royal, api: _emptyApi()),
       width: 320,
       textScale: maxTextScale,
       bottomInset: 300,
@@ -88,7 +103,7 @@ void main() {
 
   testWidgets('adding love-story / wedding-party / when-where entries does not overflow', (tester) async {
     await tester.pumpPhone(
-      const WeddingWebsiteFormPage(template: WeddingWebsiteTemplate.modern),
+      WeddingWebsiteFormPage(template: WeddingWebsiteTemplate.modern, api: _emptyApi()),
       width: 360,
       textScale: maxTextScale,
     );

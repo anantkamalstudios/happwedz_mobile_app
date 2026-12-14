@@ -2134,16 +2134,20 @@ class _ShareWeddingStoryState extends State<ShareWeddingStory> {
     return AppBar(
       elevation: 0,
       backgroundColor: Colors.transparent,
+      // Moments+ style pink bar (was transparent over the white page).
+      flexibleSpace: const BrandAppBarBackground(),
       centerTitle: true,
       title: const Text(
         "Share Your Wedding Story",
         style: TextStyle(
           fontSize: 20,
           fontWeight: FontWeight.w700,
-          color: Colors.black87,
+          // color: Colors.black87,
+          color: Colors.white,
         ),
       ),
-      iconTheme: const IconThemeData(color: Colors.black87),
+      // iconTheme: const IconThemeData(color: Colors.black87),
+      iconTheme: const IconThemeData(color: Colors.white),
     );
   }
 
@@ -3178,6 +3182,52 @@ class _ShareWeddingStoryState extends State<ShareWeddingStory> {
       // -------------------------
       // 📝 Add Fields
       // -------------------------
+      // The server reads the web form's snake_case keys (RealWeddingForm.jsx
+      // and the stored /realwedding rows): camelCase names were dropped, so a
+      // story arrived without names, bios, date, outfits or moments. Culture
+      // was never sent at all. Event dates go as YYYY-MM-DD like the web's.
+      final eventsToSend = [
+        for (final ev in events)
+          {
+            ...ev,
+            if ((ev['date'] ?? '').toString().trim().isNotEmpty)
+              'date': _tryFormatDate(ev['date'].toString().trim()) ??
+                  ev['date'],
+          },
+      ];
+      final fields = <String, String>{
+        'title': titleCtrl.text.trim(),
+        'slug': slugCtrl.text.trim(),
+        'wedding_date': weddingDateToSend,
+        'country': selectedCountry ?? "",
+        'city': cityCtrl.text.trim(),
+        'cultures': jsonEncode(
+          (selectedCulture ?? '').trim().isNotEmpty ? [selectedCulture] : [],
+        ),
+        'venues': jsonEncode(venueList),
+        'bride_name': brideNameCtrl.text.trim(),
+        'bride_bio': brideBioCtrl.text.trim(),
+        'groom_name': groomNameCtrl.text.trim(),
+        'groom_bio': groomBioCtrl.text.trim(),
+        'story': storyCtrl.text.trim(),
+        'events': jsonEncode(eventsToSend),
+        'vendors': jsonEncode(vendors),
+        'themes': jsonEncode(weddingThemesCtrl.text.trim().isNotEmpty ? [weddingThemesCtrl.text.trim()] : []),
+        'additional_credits': jsonEncode(additionalCredits),
+        'bride_outfit': brideOutfitCtrl.text.trim(),
+        'groom_outfit': groomOutfitCtrl.text.trim(),
+        'special_moments': specialMomentsCtrl.text.trim(),
+        'photographer': photographerCtrl.text.trim(),
+        'makeup': makeupCtrl.text.trim(),
+        'decor': decorCtrl.text.trim(),
+        'status': 'pending',
+        'featured': isFeatured ? 'true' : 'false',
+      };
+      // The web skips empty values rather than sending "".
+      fields.removeWhere((_, v) => v.isEmpty);
+      request.fields.addAll(fields);
+
+      /* Old camelCase payload, kept for reference:
       request.fields.addAll({
         'title': titleCtrl.text.trim(),
         'slug': slugCtrl.text.trim(),
@@ -3203,6 +3253,7 @@ class _ShareWeddingStoryState extends State<ShareWeddingStory> {
         'status': 'pending',
         'featured': isFeatured ? 'true' : 'false',
       });
+      */
 
       debugPrint("📝 FIELDS SENT:");
       request.fields.forEach((k, v) => debugPrint("   ➤ $k: $v"));
@@ -3210,18 +3261,24 @@ class _ShareWeddingStoryState extends State<ShareWeddingStory> {
       // Files
       if (_coverPhotos.isNotEmpty) {
         final file = _coverPhotos.first;
-        request.files.add(await http.MultipartFile.fromPath('coverPhoto', file.path));
-        debugPrint("📌 coverPhoto: ${file.path}");
+        // File parts named as the web sends them (cover_photo /
+        // highlight_photos / all_photos); the camelCase names were not the
+        // upload fields the server accepts.
+        // request.files.add(await http.MultipartFile.fromPath('coverPhoto', file.path));
+        request.files.add(await http.MultipartFile.fromPath('cover_photo', file.path));
+        debugPrint("📌 cover_photo: ${file.path}");
       }
 
       for (var file in _highlightPhotos) {
-        request.files.add(await http.MultipartFile.fromPath('highlightPhotos', file.path));
-        debugPrint("✨ highlightPhotos: ${file.path}");
+        // request.files.add(await http.MultipartFile.fromPath('highlightPhotos', file.path));
+        request.files.add(await http.MultipartFile.fromPath('highlight_photos', file.path));
+        debugPrint("✨ highlight_photos: ${file.path}");
       }
 
       for (var file in _weddingPhotos) {
-        request.files.add(await http.MultipartFile.fromPath('allPhotos', file.path));
-        debugPrint("📷 allPhotos: ${file.path}");
+        // request.files.add(await http.MultipartFile.fromPath('allPhotos', file.path));
+        request.files.add(await http.MultipartFile.fromPath('all_photos', file.path));
+        debugPrint("📷 all_photos: ${file.path}");
       }
 
       // Send
@@ -3258,7 +3315,8 @@ class _ShareWeddingStoryState extends State<ShareWeddingStory> {
   }
 
   String? _tryFormatDate(String input) {
-    final candidates = ["yyyy-MM-dd", "dd/MM/yyyy", "MM/dd/yyyy", "dd-MM-yyyy", "yyyy/MM/dd"];
+    // "d-M-yyyy" added: the pickers on this form write e.g. "5-3-2025".
+    final candidates = ["yyyy-MM-dd", "d-M-yyyy", "dd/MM/yyyy", "MM/dd/yyyy", "dd-MM-yyyy", "yyyy/MM/dd"];
 
     for (var fmt in candidates) {
       try {

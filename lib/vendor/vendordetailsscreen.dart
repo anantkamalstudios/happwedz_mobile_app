@@ -1,9 +1,11 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show SystemUiOverlayStyle;
 import 'package:flutter_html/flutter_html.dart';
 import 'package:http/http.dart' as http;
 import 'package:imageview360/imageview360.dart';
+import 'package:intl/intl.dart' show NumberFormat;
 import 'package:share_plus/share_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -310,6 +312,11 @@ class _VendorServicesScreenState extends State<VendorServicesScreen> {
       _loadError = null;
       currentPage = 1;
       hasMore = false;
+      // A "load more" still in flight for the previous query returns early
+      // on the generation check without clearing its flag, which left
+      // isLoadingMore stuck true: skeleton tiles stayed and no further page
+      // ever loaded for the new query. Starting a new query clears it.
+      isLoadingMore = false;
     });
 
     final cached = await ResponseCache.read(url.toString());
@@ -487,26 +494,62 @@ class _VendorServicesScreenState extends State<VendorServicesScreen> {
 
     setState(() => isLoadingMore = true);
 
-    try {
-      final response = await http
-          .get(_pageUri(page), headers: {"Accept": "application/json"})
-          .timeout(const Duration(seconds: 30));
-      if (!mounted || generation != _generation) return;
+    // try {
+    //   final response = await http
+    //       .get(_pageUri(page), headers: {"Accept": "application/json"})
+    //       .timeout(const Duration(seconds: 30));
+    //   if (!mounted || generation != _generation) return;
+    //
+    //   if (response.statusCode == 200) {
+    //     final decoded = json.decode(response.body);
+    //     setState(() {
+    //       currentPage = page;
+    //       allServices.addAll(_rowsOf(decoded));
+    //       services = _withRecentFirst(allServices);
+    //       _readPagination(decoded);
+    //     });
+    //   } else {
+    //     debugPrint('More API error ${response.statusCode}');
+    //   }
+    // } catch (e, st) {
+    //   debugPrint('fetchMoreServices error $e');
+    //   debugPrint('$st');
+    // }
+    // A page can hold only hidden listings (Nashik venues: pages 2–14 are
+    // all unpublished). Such a page adds nothing to scroll, so the next one
+    // never triggered and the list sat on "5+ results". Keep going until a
+    // page adds something, the pages run out, or a request fails.
+    var nextPage = page;
+    while (true) {
+      var added = 0;
+      var ok = false;
+      try {
+        final response = await http
+            .get(_pageUri(nextPage), headers: {"Accept": "application/json"})
+            .timeout(const Duration(seconds: 30));
+        if (!mounted || generation != _generation) return;
 
-      if (response.statusCode == 200) {
-        final decoded = json.decode(response.body);
-        setState(() {
-          currentPage = page;
-          allServices.addAll(_rowsOf(decoded));
-          services = _withRecentFirst(allServices);
-          _readPagination(decoded);
-        });
-      } else {
-        debugPrint('More API error ${response.statusCode}');
+        if (response.statusCode == 200) {
+          final decoded = json.decode(response.body);
+          final rows = _rowsOf(decoded);
+          added = rows.length;
+          ok = true;
+          setState(() {
+            currentPage = nextPage;
+            allServices.addAll(rows);
+            services = _withRecentFirst(allServices);
+            _readPagination(decoded);
+          });
+        } else {
+          debugPrint('More API error ${response.statusCode}');
+        }
+      } catch (e, st) {
+        debugPrint('fetchMoreServices error $e');
+        debugPrint('$st');
       }
-    } catch (e, st) {
-      debugPrint('fetchMoreServices error $e');
-      debugPrint('$st');
+      if (!mounted || generation != _generation) return;
+      if (!ok || added > 0 || !hasMore) break;
+      nextPage = currentPage + 1;
     }
 
     if (!mounted || generation != _generation) return;
@@ -1022,15 +1065,67 @@ class _VendorServicesScreenState extends State<VendorServicesScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: AppColors.background,
-      body: SafeArea(
-        bottom: false,
-        child: Column(
+    // return Scaffold(
+    //   backgroundColor: AppColors.background,
+    //   body: SafeArea(
+    //     bottom: false,
+    //     child: Column(
+    //       children: [
+    //         _buildAppBar(),
+    //         _buildSearchBar(),
+    //         _buildToolbar(),
+    //         Expanded(child: _buildResults()),
+    //       ],
+    //     ),
+    //   ),
+    // );
+    // Moments+ style header: pink fading to white behind the title, search
+    // and toolbar (was a plain white header).
+    // return AnnotatedRegion<SystemUiOverlayStyle>(
+    //   value: AppTheme.lightStatusBar,
+    //   child: Scaffold(
+    //     backgroundColor: AppColors.background,
+    //     body: DecoratedBox(
+    //       decoration: const BoxDecoration(gradient: AppColors.headerGradient),
+    //       child: SafeArea(
+    //         bottom: false,
+    //         child: Column(
+    //           children: [
+    //             _buildAppBar(),
+    //             _buildSearchBar(),
+    //             _buildToolbar(),
+    //             Expanded(child: _buildResults()),
+    //           ],
+    //         ),
+    //       ),
+    //     ),
+    //   ),
+    // );
+    // Only the header block (title, search, results/Filters row) is pink;
+    // the list below keeps the original light background.
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: AppTheme.lightStatusBar,
+      child: Scaffold(
+        backgroundColor: AppColors.background,
+        body: Column(
           children: [
-            _buildAppBar(),
-            _buildSearchBar(),
-            _buildToolbar(),
+            DecoratedBox(
+              decoration:
+                  const BoxDecoration(gradient: AppColors.appBarGradient),
+              child: SafeArea(
+                bottom: false,
+                child: Padding(
+                  padding: const EdgeInsets.only(bottom: AppSpacing.sm),
+                  child: Column(
+                    children: [
+                      _buildAppBar(),
+                      _buildSearchBar(),
+                      _buildToolbar(),
+                    ],
+                  ),
+                ),
+              ),
+            ),
             Expanded(child: _buildResults()),
           ],
         ),
@@ -1051,13 +1146,15 @@ class _VendorServicesScreenState extends State<VendorServicesScreen> {
           if (widget.embedded)
             const SizedBox(width: 48)
           else
-            const AppBackButton(),
+            // const AppBackButton(),
+            const AppBackButton(color: Colors.white),
           Expanded(
             child: Text(
               // widget.subcategoryName,
               _title,
               textAlign: TextAlign.center,
-              style: AppText.sectionTitle,
+              // style: AppText.sectionTitle,
+              style: AppText.sectionTitle.copyWith(color: Colors.white),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
             ),
@@ -1070,7 +1167,8 @@ class _VendorServicesScreenState extends State<VendorServicesScreen> {
               child: Icon(
                 isList ? Icons.grid_view_rounded : Icons.view_agenda_outlined,
                 key: ValueKey(isList),
-                color: AppColors.textSecondary,
+                // color: AppColors.textSecondary,
+                color: Colors.white,
               ),
             ),
             // onPressed: () => setState(() => isList = !isList),
@@ -1078,7 +1176,8 @@ class _VendorServicesScreenState extends State<VendorServicesScreen> {
           ),
           IconButton(
             tooltip: 'Map view',
-            icon: const Icon(Icons.map_outlined, color: AppColors.textSecondary),
+            // icon: const Icon(Icons.map_outlined, color: AppColors.textSecondary),
+            icon: const Icon(Icons.map_outlined, color: Colors.white),
             onPressed: services.isEmpty ? null : _openMap,
           ),
         ],
@@ -1157,13 +1256,28 @@ class _VendorServicesScreenState extends State<VendorServicesScreen> {
                       controller: searchController,
                       style: AppText.body,
                       textInputAction: TextInputAction.search,
+                      // decoration: InputDecoration(
+                      //   isDense: true,
+                      //   hintText: 'Search vendors, city, name…',
+                      //   hintStyle: AppText.body.copyWith(
+                      //     color: AppColors.textTertiary,
+                      //   ),
+                      //   border: InputBorder.none,
+                      // ),
+                      // The theme's enabled/focused outline and white fill
+                      // drew a second box inside the pill; switch them off.
                       decoration: InputDecoration(
                         isDense: true,
+                        filled: false,
+                        contentPadding: EdgeInsets.zero,
                         hintText: 'Search vendors, city, name…',
                         hintStyle: AppText.body.copyWith(
                           color: AppColors.textTertiary,
                         ),
                         border: InputBorder.none,
+                        enabledBorder: InputBorder.none,
+                        focusedBorder: InputBorder.none,
+                        disabledBorder: InputBorder.none,
                       ),
                       onChanged: _onSearchChanged,
                     ),
@@ -1249,7 +1363,9 @@ class _VendorServicesScreenState extends State<VendorServicesScreen> {
                 // the API reports, so while pages remain the count is an
                 // honest "N+" rather than a guess.
                 _resultLabel,
-                style: AppText.labelSm,
+                // style: AppText.labelSm,
+                // Sits on the pink header now.
+                style: AppText.labelSm.copyWith(color: Colors.white),
               ),
             )
           else
@@ -1360,33 +1476,79 @@ class _VendorServicesScreenState extends State<VendorServicesScreen> {
     // Fixed parts: padding 24 + gaps 16 + Quick Inquiry button 40 = 80.
     // Text, worst case: name 2×19.5 + rating 15.5 + city 16.9 + price
     // 2×20.25 ≈ 112, which grows with the (clamped ≤ 1.2) system text scale.
-    final textBlock = MediaQuery.textScalerOf(context).scale(112);
+    // final textBlock = MediaQuery.textScalerOf(context).scale(112);
+    // Android 14+ scales non-linearly: scale(112) treats 112 as a *font size*
+    // and barely grows it, while the real 12–15px text grows ~20%, so tiles
+    // overflowed by 17px at the large phone font. Use the small-font factor.
+    final textBlock = 112 * AppBreakpoints.textScale(context, max: 1.3);
     final tileExtent = tileWidth * 9 / 16 + 80 + textBlock + 4;
-    return GridView.builder(
+    // return GridView.builder(
+    //   controller: _scrollController,
+    //   padding: const EdgeInsets.fromLTRB(
+    //     AppSpacing.md,
+    //     AppSpacing.sm,
+    //     AppSpacing.md,
+    //     AppSpacing.xxxl,
+    //   ),
+    //   physics: const AlwaysScrollableScrollPhysics(),
+    //   gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+    //     crossAxisCount: 2,
+    //     crossAxisSpacing: AppSpacing.md,
+    //     mainAxisSpacing: AppSpacing.md,
+    //     mainAxisExtent: tileExtent,
+    //   ),
+    //   itemCount: services.length + (isLoadingMore ? 2 : 0),
+    //   itemBuilder: (context, index) {
+    //     if (index >= services.length) {
+    //       return const SkeletonBox(height: double.infinity, radius: AppRadii.lg);
+    //     }
+    //     return FadeSlideIn(
+    //       delay: AppMotion.staggerFor(index),
+    //       child: _buildServiceCard(services[index], compact: true),
+    //     );
+    //   },
+    // );
+    // The two "loading more" tiles were bare white boxes (no shimmer). When
+    // later pages held only hidden listings (Nashik venues: 5 published of
+    // 245) they kept appearing as empty cards under the list. A small loader
+    // row under the grid replaces them.
+    return CustomScrollView(
       controller: _scrollController,
-      padding: const EdgeInsets.fromLTRB(
-        AppSpacing.md,
-        AppSpacing.sm,
-        AppSpacing.md,
-        AppSpacing.xxxl,
-      ),
       physics: const AlwaysScrollableScrollPhysics(),
-      gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-        crossAxisCount: 2,
-        crossAxisSpacing: AppSpacing.md,
-        mainAxisSpacing: AppSpacing.md,
-        mainAxisExtent: tileExtent,
-      ),
-      itemCount: services.length + (isLoadingMore ? 2 : 0),
-      itemBuilder: (context, index) {
-        if (index >= services.length) {
-          return const SkeletonBox(height: double.infinity, radius: AppRadii.lg);
-        }
-        return FadeSlideIn(
-          delay: AppMotion.staggerFor(index),
-          child: _buildServiceCard(services[index], compact: true),
-        );
-      },
+      slivers: [
+        SliverPadding(
+          padding: const EdgeInsets.fromLTRB(
+            AppSpacing.md,
+            AppSpacing.sm,
+            AppSpacing.md,
+            0,
+          ),
+          sliver: SliverGrid.builder(
+            gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: 2,
+              crossAxisSpacing: AppSpacing.md,
+              mainAxisSpacing: AppSpacing.md,
+              mainAxisExtent: tileExtent,
+            ),
+            itemCount: services.length,
+            itemBuilder: (context, index) => FadeSlideIn(
+              delay: AppMotion.staggerFor(index),
+              child: _buildServiceCard(services[index], compact: true),
+            ),
+          ),
+        ),
+        SliverToBoxAdapter(
+          child: Padding(
+            padding: const EdgeInsets.only(
+              top: AppSpacing.lg,
+              bottom: AppSpacing.xxxl,
+            ),
+            child: isLoadingMore
+                ? const AppLoader()
+                : const SizedBox.shrink(),
+          ),
+        ),
+      ],
     );
     });
   }
@@ -1652,8 +1814,10 @@ class _VendorServicesScreenState extends State<VendorServicesScreen> {
     final String city =
         (vendor['city'] ?? attributes['city'] ?? attributes['address'] ?? '')
             .toString();
-    final String phone = (vendor['phone'] ?? attributes['Phone'] ?? '')
-        .toString();
+    // final String phone = (vendor['phone'] ?? attributes['Phone'] ?? '')
+    //     .toString();
+    // Imported rows carry the placeholder 0000000000 (backend: treat as none).
+    final String phone = vendorContactPhone(vendor, attributes);
 
     // rating
     final double rating =
@@ -1816,26 +1980,30 @@ class _VendorServicesScreenState extends State<VendorServicesScreen> {
                   const SizedBox(height: AppSpacing.md),
                   Row(
                     children: [
-                      _ActionChip(
-                        icon: const Icon(
-                          Icons.call_rounded,
-                          color: AppColors.successDark,
-                          size: 18,
+                      // No real number (placeholder 0000000000): no Call or
+                      // WhatsApp, only chat.
+                      if (phone.isNotEmpty) ...[
+                        _ActionChip(
+                          icon: const Icon(
+                            Icons.call_rounded,
+                            color: AppColors.successDark,
+                            size: 18,
+                          ),
+                          label: 'Call',
+                          onTap: () => _launchPhone(phone),
                         ),
-                        label: 'Call',
-                        onTap: () => _launchPhone(phone),
-                      ),
-                      const SizedBox(width: AppSpacing.md),
-                      _ActionChip(
-                        icon: Image.asset(
-                          'assets/whatsapp.png',
-                          height: 20,
-                          width: 20,
+                        const SizedBox(width: AppSpacing.md),
+                        _ActionChip(
+                          icon: Image.asset(
+                            'assets/whatsapp.png',
+                            height: 20,
+                            width: 20,
+                          ),
+                          label: 'WhatsApp',
+                          onTap: () => _launchWhatsApp(phone),
                         ),
-                        label: 'WhatsApp',
-                        onTap: () => _launchWhatsApp(phone),
-                      ),
-                      const SizedBox(width: AppSpacing.md),
+                        const SizedBox(width: AppSpacing.md),
+                      ],
                       _ActionChip(
                         icon: const Icon(
                           Icons.chat_bubble_outline_rounded,
@@ -2627,6 +2795,25 @@ class _VendorDetailsScreenState extends State<VendorDetailsScreen>
   /// The listing could not be fetched and nothing was handed in to show.
   bool _loadFailed = false;
 
+  /// Pull-to-refresh: fetch the listing again by id (the fetch then reloads
+  /// reviews and the claim check through [_onServiceLoaded]); a slug-only
+  /// open that never resolved an id repeats the slug lookup.
+  Future<void> _refreshDetails() async {
+    String idOf(dynamic row) {
+      if (row is! Map) return '';
+      final data = row['data'];
+      final id = row['id'] ?? row['vendor_services_id'] ?? (data is Map ? data['id'] : null);
+      return (id ?? '').toString();
+    }
+
+    final id = idOf(fetchedService).isNotEmpty ? idOf(fetchedService) : idOf(widget.service);
+    if (id.isNotEmpty) {
+      await fetchServiceById(id);
+    } else if ((widget.slug ?? '').isNotEmpty) {
+      await fetchServiceBySlug(widget.slug!);
+    }
+  }
+
   /// Mirrors the website's `isSlugMatch` (Detailed.jsx): exact slug, the same
   /// slug without a trailing `-<id>`, or the name's slug contained either way.
   @visibleForTesting
@@ -3251,7 +3438,12 @@ class _VendorDetailsScreenState extends State<VendorDetailsScreen>
       return;
     }
     final encoded = Uri.encodeComponent(text ?? "Hi, I'm interested in your services.");
-    final url = Uri.parse("https://wa.me/$phone?text=$encoded");
+    // final url = Uri.parse("https://wa.me/$phone?text=$encoded");
+    // wa.me needs the country code; the real numbers now read from
+    // attributes.Phone are bare 10-digit Indian numbers.
+    final digits = phone.replaceAll(RegExp(r'[^0-9]'), '');
+    final intl = digits.length == 10 ? '91$digits' : digits;
+    final url = Uri.parse("https://wa.me/$intl?text=$encoded");
     if (await canLaunchUrl(url)) {
       await launchUrl(url, mode: LaunchMode.externalApplication);
     } else {
@@ -3765,7 +3957,14 @@ class _VendorDetailsScreenState extends State<VendorDetailsScreen>
     if (_loadFailed) {
       return Scaffold(
         backgroundColor: AppColors.background,
-        appBar: AppBar(backgroundColor: AppColors.background, elevation: 0),
+        appBar: AppBar(
+          // backgroundColor: AppColors.background,
+          // Moments+ style pink bar.
+          backgroundColor: Colors.transparent,
+          flexibleSpace: const BrandAppBarBackground(),
+          foregroundColor: Colors.white,
+          elevation: 0,
+        ),
         body: SafeArea(
           child: EmptyState(
             icon: Icons.storefront_outlined,
@@ -3796,7 +3995,14 @@ class _VendorDetailsScreenState extends State<VendorDetailsScreen>
     if (_isUnavailable || isHiddenVendor(fetchedService ?? widget.service)) {
       return Scaffold(
         backgroundColor: AppColors.background,
-        appBar: AppBar(backgroundColor: AppColors.background, elevation: 0),
+        appBar: AppBar(
+          // backgroundColor: AppColors.background,
+          // Moments+ style pink bar.
+          backgroundColor: Colors.transparent,
+          flexibleSpace: const BrandAppBarBackground(),
+          foregroundColor: Colors.white,
+          elevation: 0,
+        ),
         body: SafeArea(
           child: EmptyState(
             icon: Icons.storefront_outlined,
@@ -3851,7 +4057,10 @@ class _VendorDetailsScreenState extends State<VendorDetailsScreen>
     final String address = (attributes['address'] ?? attributes['Address'] ?? '').toString();
     final String aboutRaw = (attributes['about_us'] ?? attributes['Aboutus'] ?? '').toString();
     final String about = aboutRaw.replaceAll(r'\n', '').replaceAll(r'\"', '"').replaceAll(r'\\', '').trim();
-    final String phone = (vendor['phone'] ?? attributes['Phone'] ?? '').toString();
+    // final String phone = (vendor['phone'] ?? attributes['Phone'] ?? '').toString();
+    // Imported venues carry the placeholder 0000000000 (backend: treat it as no
+    // phone and hide the call button).
+    final String phone = vendorContactPhone(vendor, attributes);
     final String email = (attributes['Email'] ?? attributes['email'] ?? vendor['email'] ?? '').toString();
     final String website = (attributes['website'] ?? attributes['Website'] ?? vendor['website'] ?? '').toString();
     final List<String> videos = extractVideos(attributes);
@@ -3874,6 +4083,42 @@ class _VendorDetailsScreenState extends State<VendorDetailsScreen>
 
     final String vegPrice = (attributes['veg_price'] ?? '').toString();
     final String nonVegPrice = (attributes['non_veg_price'] ?? '').toString();
+
+    // Veg / non-veg as the website prints them (Detailed.jsx): Indian digit
+    // grouping, and a value of ₹50,000 or more is a whole-venue package,
+    // not a plate — "₹15,00,000" read as "₹1,500,000 / Per plate" here.
+    ({String amount, bool isPackage}) venuePrice(String raw) {
+      final digits = raw.replaceAll(RegExp(r'[^0-9]'), '');
+      final value = int.tryParse(digits);
+      if (value == null || value <= 0) {
+        return (amount: '₹$raw', isPackage: false);
+      }
+      return (
+        amount: '₹${NumberFormat('#,##,##0', 'en_IN').format(value)}',
+        isPackage: value >= 50000,
+      );
+    }
+
+    final vegShown = venuePrice(vegPrice);
+    final nonVegShown = venuePrice(nonVegPrice);
+
+    // Non-venue starting price (photographers, makeup, decor…). The page only
+    // read veg/non-veg and `starting_price`, which imported listings leave
+    // empty — their price sits in `PriceRange` / `photo_package_price` — so
+    // the card said "₹ 200,000" and this page showed no price at all. Picked
+    // exactly as the listing card picks it, so card and page agree.
+    final cardPrice = vendorCardPrice(service);
+    final String packagePrice =
+        !cardPrice.isVenue && !_hasValue(vegPrice) && !_hasValue(nonVegPrice) && cardPrice.lines.isNotEmpty
+            ? cardPrice.lines.first.amount
+            : '';
+    // "Price on Request" and the like carry no figure: shown as text, no ₹.
+    final bool packageHasAmount = RegExp(r'\d').hasMatch(packagePrice);
+    final String packageText = packageHasAmount ? '₹$packagePrice' : packagePrice;
+    final String photoVideoRaw =
+        (attributes['photo_video_package_price'] ?? '').toString().replaceFirst('Rs.', '').trim();
+    final String photoVideoPrice =
+        packagePrice.isNotEmpty && _hasValue(photoVideoRaw) && photoVideoRaw != packagePrice ? photoVideoRaw : '';
 
     // Structured per-menu breakdown (`attributes.menus`) — richer than the
     // flat veg/non-veg price above (title, description, item list per menu).
@@ -4015,7 +4260,42 @@ class _VendorDetailsScreenState extends State<VendorDetailsScreen>
       }
     }
 
+    // Verified = the vendor account is approved, or this session's claim
+    // was approved — the same two signals claimButton() turns into its
+    // green "Verified business" / "Approved" button. That full-width button
+    // is gone for verified listings: an Instagram-style tick sits after the
+    // name instead, and Request Pricing takes the button's place.
+    final bool isVerified =
+        vendorAccountStatus == 'approved' || claimStatus == 'approved';
 
+    // The badge is no longer tappable (no popup wanted).
+    // void showVerifiedInfo() => SuccessPopup.show(
+    //       context,
+    //       title: 'Verified business',
+    //       message: 'This business is verified and already claimed.',
+    //     );
+
+    // Not a dummy CTA: opens a sheet whose date picker is constrained to
+    // `availableSlots` exactly like the website, and submits to the same
+    // `POST /api/request-pricing` endpoint.
+    Future<void> openRequestPricing() async {
+      if (!await _ensureSignedIn(
+        'Sign in to request pricing & availability.',
+      )) {
+        return;
+      }
+      debugPrint(
+        "[PRICING] opening sheet for vendor=$vendorId "
+        "slots=${availableSlots.length}",
+      );
+      if (!mounted) return;
+      showRequestPricingSheet(
+        context,
+        vendorId: vendorId,
+        vendorName: vendorName,
+        availableSlots: availableSlots,
+      );
+    }
 
     return Scaffold(
       backgroundColor: Colors.grey.shade50,
@@ -4023,8 +4303,16 @@ class _VendorDetailsScreenState extends State<VendorDetailsScreen>
         child: Column(
           children: [
             Expanded(
-              child: CustomScrollView(
-                physics: const BouncingScrollPhysics(),
+              // child: CustomScrollView(
+              //   physics: const BouncingScrollPhysics(),
+              // Pull down to reload the listing (prices, photos, reviews).
+              child: RefreshIndicator(
+                color: AppColors.primary,
+                onRefresh: _refreshDetails,
+                child: CustomScrollView(
+                // Bounce dragged the page down and showed a blank strip above
+                // the hero; clamp, and stay pullable for the refresh spinner.
+                physics: kRefreshScrollPhysics,
                 slivers: [
                   // ---------------- HERO ----------------
                   SliverToBoxAdapter(
@@ -4071,10 +4359,18 @@ class _VendorDetailsScreenState extends State<VendorDetailsScreen>
                               _GlassIconButton(
                                 icon: Icons.share_rounded,
                                 onTap: () {
-                                  final shareLink =
-                                      attributes['URL']?.toString() ??
-                                      attributes['url']?.toString() ??
-                                      '';
+                                  // final shareLink =
+                                  //     attributes['URL']?.toString() ??
+                                  //     attributes['url']?.toString() ??
+                                  //     '';
+                                  // attributes.URL is the old site's
+                                  // /profile/... link (404 on the current
+                                  // site); share the website's real page.
+                                  final shareLink = vendorWebShareUrl(
+                                    service,
+                                    isVenue: cardPrice.isVenue,
+                                    city: city,
+                                  );
                                   if (shareLink.isNotEmpty) {
                                     // AUDIT FIX (deprecation): see share_plus 12.
                                     SharePlus.instance.share(
@@ -4088,21 +4384,23 @@ class _VendorDetailsScreenState extends State<VendorDetailsScreen>
                                   }
                                 },
                               ),
-                              const SizedBox(width: AppSpacing.sm),
-                              _GlassIconButton(
-                                background: AppColors.successDark,
-                                iconWidget: Image.asset(
-                                  'assets/icons/whatsapp.png',
-                                  width: 18,
-                                  height: 18,
-                                  errorBuilder: (ctx, e, st) => const Icon(
-                                    Icons.chat_rounded,
-                                    color: Colors.white,
-                                    size: 18,
+                              if (phone.isNotEmpty) ...[
+                                const SizedBox(width: AppSpacing.sm),
+                                _GlassIconButton(
+                                  background: AppColors.successDark,
+                                  iconWidget: Image.asset(
+                                    'assets/icons/whatsapp.png',
+                                    width: 18,
+                                    height: 18,
+                                    errorBuilder: (ctx, e, st) => const Icon(
+                                      Icons.chat_rounded,
+                                      color: Colors.white,
+                                      size: 18,
+                                    ),
                                   ),
+                                  onTap: () => _launchWhatsApp(phone),
                                 ),
-                                onTap: () => _launchWhatsApp(phone),
-                              ),
+                              ],
                               const SizedBox(width: AppSpacing.sm),
                               _GlassIconButton(
                                 background: Colors.white,
@@ -4262,8 +4560,42 @@ class _VendorDetailsScreenState extends State<VendorDetailsScreen>
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
-                                  Text(
-                                    vendorName,
+                                  // Text(
+                                  //   vendorName,
+                                  //   style: AppText.display.copyWith(
+                                  //     fontSize: 22,
+                                  //   ),
+                                  // ),
+                                  // Name with an Instagram-style verified
+                                  // tick riding the last line of the name.
+                                  Text.rich(
+                                    TextSpan(
+                                      text: vendorName,
+                                      children: [
+                                        if (isVerified)
+                                          WidgetSpan(
+                                            alignment:
+                                                PlaceholderAlignment.middle,
+                                            child: Padding(
+                                              padding: const EdgeInsets.only(
+                                                left: 6,
+                                              ),
+                                              // Plain badge: no popup on tap.
+                                              // child: GestureDetector(
+                                              //   onTap: showVerifiedInfo,
+                                              //   child: const Icon(...),
+                                              // ),
+                                              child: const Icon(
+                                                Icons.verified_rounded,
+                                                size: 20,
+                                                color: Color(0xFF1D9BF0),
+                                                semanticLabel:
+                                                    'Verified business',
+                                              ),
+                                            ),
+                                          ),
+                                      ],
+                                    ),
                                     style: AppText.display.copyWith(
                                       fontSize: 22,
                                     ),
@@ -4301,14 +4633,54 @@ class _VendorDetailsScreenState extends State<VendorDetailsScreen>
                                 child: Column(
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
+                                    // Text(
+                                    //   _hasValue(vegPrice)
+                                    //       ? '₹$vegPrice'
+                                    //       : '₹$nonVegPrice',
+                                    //   style: AppText.price,
+                                    // ),
+                                    // Text('Per plate', style: AppText.caption),
                                     Text(
                                       _hasValue(vegPrice)
-                                          ? '₹$vegPrice'
-                                          : '₹$nonVegPrice',
+                                          ? vegShown.amount
+                                          : nonVegShown.amount,
                                       style: AppText.price,
                                     ),
-                                    Text('Per plate', style: AppText.caption),
+                                    Text(
+                                      (_hasValue(vegPrice)
+                                              ? vegShown.isPackage
+                                              : nonVegShown.isPackage)
+                                          ? 'Venue package'
+                                          : 'Per plate',
+                                      style: AppText.caption,
+                                    ),
                                   ],
+                                ),
+                              ),
+                            ],
+                            if (packagePrice.isNotEmpty) ...[
+                              const SizedBox(width: AppSpacing.md),
+                              ConstrainedBox(
+                                constraints: const BoxConstraints(maxWidth: 140),
+                                child: AppCard(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: AppSpacing.md,
+                                    vertical: AppSpacing.sm,
+                                  ),
+                                  child: Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Text(
+                                        packageText,
+                                        style: AppText.price,
+                                        textAlign: TextAlign.center,
+                                        maxLines: 2,
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                      if (packageHasAmount)
+                                        Text('Starting price', style: AppText.caption),
+                                    ],
+                                  ),
                                 ),
                               ),
                             ],
@@ -4324,14 +4696,22 @@ class _VendorDetailsScreenState extends State<VendorDetailsScreen>
                           children: [
                             if (_hasValue(vendorType))
                               _infoChip(vendorType, Icons.business_rounded),
+                            // if (_hasValue(vegPrice))
+                            //   _infoChip('₹$vegPrice / plate', Icons.restaurant_rounded),
+                            // if (_hasValue(nonVegPrice))
+                            //   _infoChip('Non-veg ₹$nonVegPrice', Icons.lunch_dining_rounded),
                             if (_hasValue(vegPrice))
                               _infoChip(
-                                '₹$vegPrice / plate',
+                                vegShown.isPackage
+                                    ? '${vegShown.amount} package'
+                                    : '${vegShown.amount} / plate',
                                 Icons.restaurant_rounded,
                               ),
                             if (_hasValue(nonVegPrice))
                               _infoChip(
-                                'Non-veg ₹$nonVegPrice',
+                                nonVegShown.isPackage
+                                    ? 'Non-veg ${nonVegShown.amount} package'
+                                    : 'Non-veg ${nonVegShown.amount}',
                                 Icons.lunch_dining_rounded,
                               ),
                             if (seatingList.isNotEmpty)
@@ -4348,11 +4728,30 @@ class _VendorDetailsScreenState extends State<VendorDetailsScreen>
                         Row(
                           children: [
                             Expanded(
-                              child: claimButton(
-                                vendorId,
-                                vendorSubcategoryId,
-                                vendorAccountStatus: vendorAccountStatus,
-                              ),
+                              // Verified: the tick is on the name, so this
+                              // slot carries Request Pricing (one size
+                              // down from the old full-width button).
+                              child: isVerified
+                                  ? PremiumButton.outlined(
+                                      // With the 360° button also in the
+                                      // row the full label was cut to
+                                      // "Request Pricing & Av…".
+                                      label: vendorType
+                                                  .toLowerCase()
+                                                  .contains('venue') &&
+                                              hasView360(service)
+                                          ? 'Request Pricing'
+                                          : 'Request Pricing & Availability',
+                                      icon: Icons.calendar_month_outlined,
+                                      size: PremiumButtonSize.medium,
+                                      labelFontSize: 13,
+                                      onPressed: openRequestPricing,
+                                    )
+                                  : claimButton(
+                                      vendorId,
+                                      vendorSubcategoryId,
+                                      vendorAccountStatus: vendorAccountStatus,
+                                    ),
                             ),
                             const SizedBox(width: AppSpacing.md),
                             _SquareIconButton(
@@ -4414,37 +4813,33 @@ class _VendorDetailsScreenState extends State<VendorDetailsScreen>
                           ],
                         ),
 
-                        const SizedBox(height: AppSpacing.md),
-
                         // --- Request Pricing & Availability ---
-                        // Not a dummy CTA: opens a sheet whose date picker is
-                        // constrained to `availableSlots` exactly like the
-                        // website, and submits to the same
-                        // `POST /api/request-pricing` endpoint.
-                        SizedBox(
-                          width: double.infinity,
-                          child: PremiumButton.outlined(
-                            label: 'Request Pricing & Availability',
-                            icon: Icons.calendar_month_outlined,
-                            onPressed: () async {
-                              if (!await _ensureSignedIn(
-                                'Sign in to request pricing & availability.',
-                              )) {
-                                return;
-                              }
-                              debugPrint(
-                                "[PRICING] opening sheet for vendor=$vendorId "
-                                "slots=${availableSlots.length}",
-                              );
-                              showRequestPricingSheet(
-                                context,
-                                vendorId: vendorId,
-                                vendorName: vendorName,
-                                availableSlots: availableSlots,
-                              );
-                            },
+                        // Full width under the claim row only while the
+                        // listing is unverified; a verified listing has it
+                        // in the row above. Handler moved to
+                        // openRequestPricing() so both places share it.
+                        // const SizedBox(height: AppSpacing.md),
+                        // SizedBox(
+                        //   width: double.infinity,
+                        //   child: PremiumButton.outlined(
+                        //     label: 'Request Pricing & Availability',
+                        //     icon: Icons.calendar_month_outlined,
+                        //     onPressed: () async { ...same body... },
+                        //   ),
+                        // ),
+                        if (!isVerified) ...[
+                          const SizedBox(height: AppSpacing.md),
+                          SizedBox(
+                            width: double.infinity,
+                            child: PremiumButton.outlined(
+                              label: 'Request Pricing & Availability',
+                              icon: Icons.calendar_month_outlined,
+                              size: PremiumButtonSize.medium,
+                              labelFontSize: 13,
+                              onPressed: openRequestPricing,
+                            ),
                           ),
-                        ),
+                        ],
 
                         // --- Available Dates (view-only, like the website) ---
                         if (upcomingDates.isNotEmpty) ...[
@@ -4487,7 +4882,10 @@ class _VendorDetailsScreenState extends State<VendorDetailsScreen>
                                     icon: Icons.eco_rounded,
                                     color: AppColors.successDark,
                                     label: 'Veg',
-                                    value: '₹$vegPrice / plate',
+                                    // value: '₹$vegPrice / plate',
+                                    value: vegShown.isPackage
+                                        ? '${vegShown.amount} (Venue Package)'
+                                        : '${vegShown.amount} / plate',
                                   ),
                                 if (_hasValue(vegPrice) &&
                                     _hasValue(nonVegPrice))
@@ -4505,8 +4903,61 @@ class _VendorDetailsScreenState extends State<VendorDetailsScreen>
                                     icon: Icons.lunch_dining_rounded,
                                     color: AppColors.error,
                                     label: 'Non-veg',
-                                    value: '₹$nonVegPrice / plate',
+                                    // value: '₹$nonVegPrice / plate',
+                                    value: nonVegShown.isPackage
+                                        ? '${nonVegShown.amount} (Venue Package)'
+                                        : '${nonVegShown.amount} / plate',
                                   ),
+                              ],
+                            ),
+                          ),
+                        ],
+
+                        // --- Pricing for non-venue listings (the website's
+                        // "Starting Price" / "Photo + Video Package" block).
+                        // Skipped when the Pricing & Packages card below
+                        // already carries a starting price. ---
+                        if (packagePrice.isNotEmpty &&
+                            pricingDetails.startingPrice == null) ...[
+                          const SizedBox(height: AppSpacing.xxl),
+                          SectionHeader(
+                            title: 'Pricing',
+                            accent: true,
+                            padding: EdgeInsets.zero,
+                          ),
+                          const SizedBox(height: AppSpacing.md),
+                          AppCard.outlined(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                _PriceRow(
+                                  icon: Icons.sell_rounded,
+                                  color: AppColors.primary,
+                                  label: vendorType.toLowerCase().contains('photo')
+                                      ? 'Photography package'
+                                      : vendorType.toLowerCase().contains('makeup')
+                                          ? 'Makeup package'
+                                          : 'Starting price',
+                                  value: packageText,
+                                ),
+                                if (photoVideoPrice.isNotEmpty) ...[
+                                  const Padding(
+                                    padding: EdgeInsets.symmetric(
+                                      vertical: AppSpacing.sm,
+                                    ),
+                                    child: Divider(
+                                      height: 1,
+                                      color: AppColors.divider,
+                                    ),
+                                  ),
+                                  _PriceRow(
+                                    icon: Icons.videocam_rounded,
+                                    color: AppColors.primary,
+                                    label: 'Photo + Video package',
+                                    value: '₹$photoVideoPrice',
+                                  ),
+                                ],
                               ],
                             ),
                           ),
@@ -4950,6 +5401,7 @@ class _VendorDetailsScreenState extends State<VendorDetailsScreen>
                   ),
                 ],
               ),
+              ),
             ),
           ],
         ),
@@ -5007,14 +5459,35 @@ class _VendorDetailsScreenState extends State<VendorDetailsScreen>
                   },
                 ),
               ),
+              // // No real number: Message only (placeholder 0000000000 hidden).
+              // if (phone.isNotEmpty) ...[
+              //   const SizedBox(width: AppSpacing.md),
+              //   // Call now (primary)
+              //   Expanded(
+              //     child: PremiumButton(
+              //       label: 'Call',
+              //       icon: Icons.phone_rounded,
+              //       onPressed: () => _call(phone),
+              //     ),
+              //   ),
+              // ],
               const SizedBox(width: AppSpacing.md),
-              // Call now (primary)
+              // Call when there is a real number; otherwise "Send enquiry",
+              // which opens the Request Pricing & Availability form.
               Expanded(
-                child: PremiumButton(
-                  label: 'Call',
-                  icon: Icons.phone_rounded,
-                  onPressed: () => _call(phone),
-                ),
+                child: phone.isNotEmpty
+                    ? PremiumButton(
+                        key: const ValueKey('vendorDetail.call'),
+                        label: 'Call',
+                        icon: Icons.phone_rounded,
+                        onPressed: () => _call(phone),
+                      )
+                    : PremiumButton(
+                        key: const ValueKey('vendorDetail.sendEnquiry'),
+                        label: 'Send enquiry',
+                        icon: Icons.mail_outline_rounded,
+                        onPressed: openRequestPricing,
+                      ),
               ),
             ],
           ),
@@ -5474,7 +5947,19 @@ class _PriceRow extends StatelessWidget {
         Icon(icon, size: 18, color: color),
         const SizedBox(width: AppSpacing.md),
         Expanded(child: Text(label, style: AppText.body)),
-        Text(value, style: AppText.priceSm),
+        // Text(value, style: AppText.priceSm),
+        // Capped: a supplier range such as "75,000 - 40,000-1,000,000"
+        // overflowed the row unbounded. A cap rather than Flexible keeps a
+        // short price hard right, as before.
+        const SizedBox(width: AppSpacing.sm),
+        ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 190),
+          child: Text(
+            value,
+            style: AppText.priceSm,
+            textAlign: TextAlign.end,
+          ),
+        ),
       ],
     );
   }

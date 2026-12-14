@@ -239,11 +239,15 @@ class _AiChatScreenState extends State<AiChatScreen> {
     Navigator.push(
       context,
       AnimatedPageRoute(
-        page: VendorDetailsScreen(
-          service: {
-            'vendor': {'id': vendorId},
-          },
-        ),
+        // `vendor_id` is the listing id (web: /details/info/{vendor_id} →
+        // /vendor-services/{id}); VendorDetailsScreen reads service['id'],
+        // so the nested 'vendor' map left it with no id and a failed page.
+        // page: VendorDetailsScreen(
+        //   service: {
+        //     'vendor': {'id': vendorId},
+        //   },
+        // ),
+        page: VendorDetailsScreen(service: {'id': vendorId}),
         style: PageTransitionStyle.slideRight,
       ),
     );
@@ -269,6 +273,9 @@ class _AiChatScreenState extends State<AiChatScreen> {
 
         return Scaffold(
           appBar: AppBar(
+            // Moments+ style pink bar (theme default was a white bar).
+            backgroundColor: Colors.transparent,
+            flexibleSpace: const BrandAppBarBackground(),
             title: const Text(
               'ShaadiAi Assistant',
               style: TextStyle(fontWeight: FontWeight.bold),

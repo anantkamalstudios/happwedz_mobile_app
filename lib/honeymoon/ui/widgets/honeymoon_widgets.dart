@@ -564,6 +564,9 @@ const List<String> _monthNames = [
 /// `14 Aug 2026` — display only; the API layer does its own formatting.
 String formatTripDate(DateTime? date) {
   if (date == null) return '';
+  // Server stamps are UTC ("…Z"); without this they showed 5h30m early and
+  // late-night bookings landed on the previous day. No-op for local dates.
+  date = date.toLocal();
   return '${date.day} ${_monthNames[date.month - 1]} ${date.year}';
 }
 
@@ -571,6 +574,7 @@ String formatTripDate(DateTime? date) {
 /// as much as the date.
 String formatTripDateTime(DateTime? date) {
   if (date == null) return '';
+  date = date.toLocal();
   final hour = date.hour.toString().padLeft(2, '0');
   final minute = date.minute.toString().padLeft(2, '0');
   return '${formatTripDate(date)}, $hour:$minute';

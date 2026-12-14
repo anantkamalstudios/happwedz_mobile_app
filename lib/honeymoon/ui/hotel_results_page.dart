@@ -407,7 +407,8 @@ class _HotelResultsPageState extends State<HotelResultsPage> {
           children: [
             Text(
               _query.destination.displayName,
-              style: AppText.cardTitle,
+              // style: AppText.cardTitle, // white on the pink app bar
+              style: AppText.cardTitle.copyWith(color: Colors.white),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
             ),
@@ -416,7 +417,8 @@ class _HotelResultsPageState extends State<HotelResultsPage> {
               '${formatTripDate(_query.checkOut)}'
               ' · $_nights night${_nights == 1 ? '' : 's'}'
               ' · ${_query.guests} guest${_query.guests == 1 ? '' : 's'}',
-              style: AppText.caption,
+              // style: AppText.caption, // white on the pink app bar
+              style: AppText.caption.copyWith(color: Colors.white70),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
             ),

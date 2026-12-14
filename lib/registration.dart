@@ -3609,7 +3609,8 @@ class _SignUpScreenState extends State<SignUpScreen> {
       return;
     }
 
-    FocusScope.of(context).unfocus();
+    // FocusScope.of(context).unfocus(); // left the field in the page's focus history, so it refocused (keyboard up) when the next picker/page closed
+    FocusManager.instance.primaryFocus?.unfocus();
     setState(() => _isSubmitting = true);
 
     try {

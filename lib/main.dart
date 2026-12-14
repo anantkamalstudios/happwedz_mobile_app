@@ -93,6 +93,12 @@ class MyApp extends StatelessWidget {
       navigatorKey: rootNavigatorKey,
       title: 'HappyWedz',
       theme: AppTheme.light(),
+      // No iOS-style bounce anywhere: pulling past the top used to drag the
+      // page down and show a white strip above it.
+      scrollBehavior: const AppScrollBehavior(),
+      // Closing a date picker / dialog / page no longer pops the keyboard
+      // back up on the field that was focused before it opened.
+      navigatorObservers: [UnfocusOnPushObserver()],
       builder: (context, child) {
         // Clamp the OS text scale so accessibility settings can't overflow
         // fixed-height rows, and keep the connectivity overlay on top.

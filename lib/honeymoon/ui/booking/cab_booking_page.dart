@@ -321,7 +321,8 @@ class _CabBookingPageState extends State<CabBookingPage> {
   /// "Pay Now": create the booking once, then run the payment.
   Future<void> _submit() async {
     if (_submitting || !_consent) return;
-    FocusScope.of(context).unfocus();
+    // FocusScope.of(context).unfocus(); // left the field in the page's focus history, so it refocused (keyboard up) when the next picker/page closed
+    FocusManager.instance.primaryFocus?.unfocus();
     if (!_validate()) return;
     if (!await _ensureSession() || !mounted) return;
 
@@ -1066,8 +1067,11 @@ class _VehicleCard extends StatelessWidget {
                         ),
                         MetaChip(
                           icon: Icons.luggage_rounded,
-                          label:
-                              '${quote.luggage > 0 ? quote.luggage : '-'} Bags',
+                          // label:
+                          //     '${quote.luggage >= 0 ? quote.luggage : '-'} Bags',
+                          label: quote.luggage == 1
+                              ? '1 Bag'
+                              : '${quote.luggage >= 0 ? quote.luggage : '-'} Bags',
                         ),
                       ],
                     ),

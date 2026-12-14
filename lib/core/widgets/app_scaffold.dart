@@ -47,11 +47,18 @@ class AppTopBar extends StatelessWidget implements PreferredSizeWidget {
 
   @override
   Widget build(BuildContext context) {
-    final fg = foregroundColor ?? AppColors.textPrimary;
+    // final fg = foregroundColor ?? AppColors.textPrimary;
+    // No colour given → the Moments+ style pink bar with white content
+    // (was a plain white bar). An explicit colour keeps the old behaviour.
+    final branded = backgroundColor == null;
+    final fg = foregroundColor ??
+        (branded ? Colors.white : AppColors.textPrimary);
     final canPop = Navigator.of(context).canPop();
 
     return AppBar(
-      backgroundColor: backgroundColor ?? Colors.white,
+      // backgroundColor: backgroundColor ?? Colors.white,
+      backgroundColor: branded ? Colors.transparent : backgroundColor,
+      flexibleSpace: branded ? const BrandAppBarBackground() : null,
       surfaceTintColor: Colors.transparent,
       foregroundColor: fg,
       elevation: elevated ? 0.5 : 0,
@@ -59,9 +66,13 @@ class AppTopBar extends StatelessWidget implements PreferredSizeWidget {
       shadowColor: Colors.black.withValues(alpha: 0.12),
       centerTitle: centerTitle,
       titleSpacing: showBack && canPop ? 0 : AppSpacing.lg,
-      systemOverlayStyle: (backgroundColor ?? Colors.white).computeLuminance() > 0.5
-          ? AppTheme.darkStatusBar
-          : AppTheme.lightStatusBar,
+      // systemOverlayStyle: (backgroundColor ?? Colors.white).computeLuminance() > 0.5
+      //     ? AppTheme.darkStatusBar
+      //     : AppTheme.lightStatusBar,
+      systemOverlayStyle: branded ||
+              backgroundColor!.computeLuminance() <= 0.5
+          ? AppTheme.lightStatusBar
+          : AppTheme.darkStatusBar,
       leading: showBack && canPop
           ? AppBackButton(color: fg, onTap: onBack)
           : null,
@@ -77,6 +88,20 @@ class AppTopBar extends StatelessWidget implements PreferredSizeWidget {
                 )),
       actions: actions,
       bottom: bottom,
+    );
+  }
+}
+
+/// The Moments+ style pink fill for app bars: pass as `flexibleSpace` with a
+/// transparent `backgroundColor`, and white foreground.
+class BrandAppBarBackground extends StatelessWidget {
+  const BrandAppBarBackground({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return const DecoratedBox(
+      decoration: BoxDecoration(gradient: AppColors.appBarGradient),
+      child: SizedBox.expand(),
     );
   }
 }

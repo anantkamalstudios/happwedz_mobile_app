@@ -378,7 +378,8 @@ class _HotelDetailPageState extends State<HotelDetailPage> {
     final groups = _groups;
 
     return CustomScrollView(
-      physics: const BouncingScrollPhysics(),
+      // physics: const BouncingScrollPhysics(),
+      physics: const ClampingScrollPhysics(), // no white gap on overscroll
       slivers: [
         SliverToBoxAdapter(child: _buildHero()),
         SliverPadding(

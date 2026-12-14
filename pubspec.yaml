@@ -112,6 +112,11 @@ dependencies:
   package_info_plus: ^9.0.1
   firebase_remote_config: ^6.7.0
   firebase_analytics: ^12.6.0
+  # Guest list bulk import reads .xlsx itself (lib/guestlist/guest_import_parser.dart).
+  # The `excel` package cannot be used: every version needs archive ^3 and
+  # lottie needs archive ^4. Both were already in the lock as transitive deps.
+  archive: ^4.0.7
+  xml: ^6.6.1
 dev_dependencies:
   flutter_test:
     sdk: flutter

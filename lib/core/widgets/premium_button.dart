@@ -39,6 +39,7 @@ class PremiumButton extends StatefulWidget {
     this.isLoading = false,
     this.expanded = true,
     this.enabled = true,
+    this.labelFontSize,
   });
 
   /// Convenience constructor for the secondary variant.
@@ -52,7 +53,8 @@ class PremiumButton extends StatefulWidget {
     this.isLoading = false,
     this.expanded = true,
     this.enabled = true,
-  }) : variant = PremiumButtonVariant.secondary;
+  })  : variant = PremiumButtonVariant.secondary,
+        labelFontSize = null;
 
   /// Convenience constructor for the outlined variant.
   const PremiumButton.outlined({
@@ -65,6 +67,7 @@ class PremiumButton extends StatefulWidget {
     this.isLoading = false,
     this.expanded = true,
     this.enabled = true,
+    this.labelFontSize,
   }) : variant = PremiumButtonVariant.outlined;
 
   /// Convenience constructor for the text variant.
@@ -78,7 +81,8 @@ class PremiumButton extends StatefulWidget {
     this.isLoading = false,
     this.expanded = false,
     this.enabled = true,
-  }) : variant = PremiumButtonVariant.text;
+  })  : variant = PremiumButtonVariant.text,
+        labelFontSize = null;
 
   final String label;
   final VoidCallback? onPressed;
@@ -91,6 +95,10 @@ class PremiumButton extends StatefulWidget {
   /// When true the button fills the available width. Set false inside Rows.
   final bool expanded;
   final bool enabled;
+
+  /// Overrides the label's font size while keeping the button's height —
+  /// for a long label in a row of fixed-height icon buttons.
+  final double? labelFontSize;
 
   bool get _interactive => enabled && !isLoading && onPressed != null;
 
@@ -115,8 +123,15 @@ class PremiumButton extends StatefulWidget {
           const EdgeInsets.symmetric(horizontal: AppSpacing.xxl),
       };
 
-  TextStyle get _textStyle =>
-      size == PremiumButtonSize.small ? AppText.buttonSm : AppText.button;
+  // TextStyle get _textStyle =>
+  //     size == PremiumButtonSize.small ? AppText.buttonSm : AppText.button;
+  TextStyle get _textStyle {
+    final base =
+        size == PremiumButtonSize.small ? AppText.buttonSm : AppText.button;
+    return labelFontSize == null
+        ? base
+        : base.copyWith(fontSize: labelFontSize);
+  }
 
   double get _iconSize => size == PremiumButtonSize.small ? 16 : 18;
 

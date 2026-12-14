@@ -330,7 +330,9 @@ class _ConversationTile extends StatelessWidget {
     if (diff.inMinutes < 60) return '${diff.inMinutes}m';
     if (diff.inHours < 24) return '${diff.inHours}h';
     if (diff.inDays < 7) return '${diff.inDays}d';
-    return '${at.day}/${at.month}/${at.year}';
+    // return '${at.day}/${at.month}/${at.year}';
+    final local = at.toLocal();
+    return '${local.day}/${local.month}/${local.year}';
   }
 
   @override

@@ -247,7 +247,9 @@ void main() {
         await api.fetchMyWebsites();
         fail('expected a WeddingWebsiteApiException');
       } on WeddingWebsiteApiException catch (e) {
-        expect(e.message, contains('busy'));
+        // expect(e.message, contains('busy'));
+        // Reworded with the web's saveErrorMessage (2026-12-11).
+        expect(e.message, contains('at our end'));
       }
     });
   });
@@ -286,7 +288,49 @@ void main() {
       expect(body, contains('Asha'));
     });
 
-    test('an entry with a new photo is sent before one without', () async {
+    // Replaced 2026-12-11: the web stopped re-sorting entries (it moved a
+    // story with a new photo to the top of the timeline) and sends
+    // `<section>ImageIndexes` instead. See the test below.
+    test('entries keep their order and photos carry their index', () async {
+      final sent = <http.Request>[];
+      final api = WeddingWebsiteApi(client: capturing(sent, {'id': 'new1'}));
+      final photo = _tempImage(tempDir, 'story.jpg');
+
+      final draft = WeddingWebsiteDraft(
+        template: WeddingWebsiteTemplate.royal,
+        weddingDate: '2027-02-14',
+        loveStory: [
+          LoveStoryDraft(title: 'NoPhotoEntry'),
+          LoveStoryDraft(title: 'HasPhotoEntry', image: DraftImage.picked(photo)),
+        ],
+        whenWhere: [WhenWhereDraft(title: 'Sangeet', dressCode: 'Indo-Western')],
+      );
+      await api.createWebsite(draft, asDraft: true);
+
+      final body = utf8.decode(sent.single.bodyBytes, allowMalformed: true);
+      expect(body.indexOf('NoPhotoEntry'), lessThan(body.indexOf('HasPhotoEntry')));
+      expect(body, contains('name="loveStoryImageIndexes"'));
+      expect(body, contains('[1]'));
+      expect(body, contains('name="loveStory"; filename='));
+      expect(body, contains('"dressCode":"Indo-Western"'));
+      expect(body, contains('name="draft"'));
+      expect(body, contains('name="sliderImagesKept"'));
+    });
+
+    test('a duplicate-template refusal carries the existing id', () async {
+      final api = WeddingWebsiteApi(
+        client: respondWith({'message': 'You already have a website', 'existingId': 'w9'}, status: 400),
+      );
+      try {
+        await api.createWebsite(WeddingWebsiteDraft(template: WeddingWebsiteTemplate.royal));
+        fail('expected a WeddingWebsiteApiException');
+      } on WeddingWebsiteApiException catch (e) {
+        expect(e.existingId, 'w9');
+        expect(e.message, 'You already have a website');
+      }
+    });
+
+    test('an entry with a new photo is sent before one without', skip: 'superseded by image indexes (2026-12-11)', () async {
       final sent = <http.Request>[];
       final api = WeddingWebsiteApi(client: capturing(sent, {'id': 'new1'}));
       final photo = _tempImage(tempDir, 'story.jpg');
