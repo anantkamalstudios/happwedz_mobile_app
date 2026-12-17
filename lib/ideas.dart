@@ -56,9 +56,25 @@ class _IdeasState extends State<Ideas> with TickerProviderStateMixin {
       initialIndex: widget.initialSubTabIndex, // 👈 set controller to same index
       // _tabController = TabController(length: 3, vsync: this);
     );
-    _tabController.addListener(() {
-      setState(() {}); // 👈 rebuilds when switching tabs
+    // _tabController.addListener(() {
+    //   setState(() {}); // 👈 rebuilds when switching tabs
+    // });
+    // 2026-12-17: a swipe changed the page but not _selectedSubTabIndex, so
+    // the underline stayed on the old tab. Keep both in step.
+    // _tabController.addListener(() {
+    //   if (_selectedSubTabIndex == _tabController.index) return;
+    //   setState(() => _selectedSubTabIndex = _tabController.index);
+    // });
+    // The controller's index only changes once the swipe has settled, so the
+    // underline lagged. Follow the page position instead: the underline
+    // moves as soon as the swipe passes halfway.
+    _tabController.animation!.addListener(() {
+      final index = _tabController.animation!.value.round();
+      if (index == _selectedSubTabIndex) return;
+      setState(() => _selectedSubTabIndex = index);
     });
+    // Keeps the "+" button (it reads _tabController.index) in step.
+    _tabController.addListener(() => setState(() {}));
 
     _storiesFuture = fetchStories();
   }

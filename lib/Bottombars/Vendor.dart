@@ -80,8 +80,23 @@ class _VendorCategoriesScreenState extends State<VendorCategoriesScreen> {
         const SizedBox(height: AppSpacing.lg),
         Text('Frequently Asked Questions', style: AppText.sectionTitle),
         const SizedBox(height: AppSpacing.md),
+        // if (_faqError)
+        //   Text("We couldn't load FAQ something went wrong.", style: AppText.bodySm)
+        // else
+        // 2026-12-17: clearer wording plus a Retry (pull-to-refresh also
+        // reloads the FAQs now).
         if (_faqError)
-          Text("We couldn't load FAQ something went wrong.", style: AppText.bodySm)
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  "We couldn't load the FAQs. Please try again.",
+                  style: AppText.bodySm,
+                ),
+              ),
+              TextButton(onPressed: _fetchFaqs, child: const Text('Retry')),
+            ],
+          )
         else
           for (var i = 0; i < _faqs.length; i++)
             Padding(
@@ -372,7 +387,9 @@ class _VendorCategoriesScreenState extends State<VendorCategoriesScreen> {
 
     return RefreshIndicator(
       color: AppColors.primary,
-      onRefresh: fetchCategories,
+      // onRefresh: fetchCategories,
+      // 2026-12-17: refresh the FAQs as well, not only the categories.
+      onRefresh: () => Future.wait([fetchCategories(), _fetchFaqs()]),
       child: ListView.separated(
         padding: const EdgeInsets.fromLTRB(
           AppSpacing.lg,

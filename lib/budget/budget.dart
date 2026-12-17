@@ -468,6 +468,22 @@ class _BudgetPageState extends State<BudgetPage> {
       );
     }
 
+    // 2026-12-17: with only estimates entered every final cost is 0, and
+    // 0 / 0 drew "NaN%" slices. Say what's missing instead.
+    if (totalFinalCost <= 0) {
+      return Container(
+        margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+        padding: const EdgeInsets.all(40),
+        decoration: _cardStyle(),
+        child: const Center(
+          child: Text(
+            'Add a final cost to an expense to see the breakdown',
+            textAlign: TextAlign.center,
+          ),
+        ),
+      );
+    }
+
     final colors = [
       Colors.pink,
       Colors.purple,

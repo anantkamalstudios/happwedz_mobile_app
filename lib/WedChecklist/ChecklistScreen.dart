@@ -1407,8 +1407,11 @@ class _WeddingTimelinePageState extends State<WeddingTimelinePage>
               // small circular icon
               Container(
                 padding: const EdgeInsets.all(10),
-                decoration: BoxDecoration(color: Colors.white.withValues(alpha: 0.2), shape: BoxShape.circle),
-                child: const Icon(Icons.check, color: Colors.white),
+                // decoration: BoxDecoration(color: Colors.white.withValues(alpha: 0.2), shape: BoxShape.circle),
+                // child: const Icon(Icons.check, color: Colors.white),
+                // 2026-12-17: was white on white (the card is white), so invisible.
+                decoration: BoxDecoration(color: AppColors.primary.withValues(alpha: 0.12), shape: BoxShape.circle),
+                child: const Icon(Icons.check, color: AppColors.primary),
               ),
             ],
           ),
@@ -1529,7 +1532,10 @@ class _WeddingTimelinePageState extends State<WeddingTimelinePage>
   // Timeline card (dates + days)
   Widget _timelineCard() {
     return _cardWrapper(
-      title: '📅 WEDDING CHECKLIST',
+      // title: '📅 WEDDING CHECKLIST',
+      // 2026-12-17: this card holds the start/wedding dates and the
+      // countdown, not the checklist.
+      title: '📅 WEDDING DATES',
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [

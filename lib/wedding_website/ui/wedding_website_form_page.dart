@@ -311,20 +311,56 @@ class _WeddingWebsiteFormPageState extends State<WeddingWebsiteFormPage> {
     if (picked != null) setState(() => _weddingDate.text = _dateFormat.format(picked));
   }
 
+  // Future<void> _pickEntryDate(TextEditingController controller) async {
+  //   final now = DateTime.now();
+  //   final initial = DateTime.tryParse(controller.text) ?? now;
+  //   final picked = await showDatePicker(
+  //     context: context,
+  //     initialDate: initial,
+  //     firstDate: DateTime(now.year - 10),
+  //     lastDate: DateTime(now.year + 10),
+  //   );
+  //   if (picked != null) setState(() => controller.text = _dateFormat.format(picked));
+  // }
+  // 2026-12-17: love-story dates ("we met in 2012") could not go back more
+  // than 10 years, and an older saved date made the picker assert. Allow
+  // 1950 onwards and keep the opening date inside the range.
   Future<void> _pickEntryDate(TextEditingController controller) async {
     final now = DateTime.now();
-    final initial = DateTime.tryParse(controller.text) ?? now;
+    final first = DateTime(1950);
+    final last = DateTime(now.year + 10, 12, 31);
+    var initial = DateTime.tryParse(controller.text) ?? now;
+    if (initial.isBefore(first)) initial = first;
+    if (initial.isAfter(last)) initial = last;
     final picked = await showDatePicker(
       context: context,
       initialDate: initial,
-      firstDate: DateTime(now.year - 10),
-      lastDate: DateTime(now.year + 10),
+      firstDate: first,
+      lastDate: last,
     );
     if (picked != null) setState(() => controller.text = _dateFormat.format(picked));
   }
 
+  /// The saved "HH:mm" (or "h:mm AM/PM") time, or now if there is none.
+  TimeOfDay _savedTime(String text) {
+    final m = RegExp(r'^\s*(\d{1,2}):(\d{2})\s*([AaPp][Mm])?\s*$').firstMatch(text);
+    if (m == null) return TimeOfDay.now();
+    var hour = int.parse(m.group(1)!);
+    final minute = int.parse(m.group(2)!);
+    final period = m.group(3)?.toLowerCase();
+    if (period == 'pm' && hour < 12) hour += 12;
+    if (period == 'am' && hour == 12) hour = 0;
+    if (hour > 23 || minute > 59) return TimeOfDay.now();
+    return TimeOfDay(hour: hour, minute: minute);
+  }
+
   Future<void> _pickEntryTime(TextEditingController controller) async {
-    final picked = await showTimePicker(context: context, initialTime: TimeOfDay.now());
+    // final picked = await showTimePicker(context: context, initialTime: TimeOfDay.now());
+    // 2026-12-17: open on the time already saved, not always on "now".
+    final picked = await showTimePicker(
+      context: context,
+      initialTime: _savedTime(controller.text),
+    );
     if (picked != null) {
       final now = DateTime.now();
       final dt = DateTime(now.year, now.month, now.day, picked.hour, picked.minute);

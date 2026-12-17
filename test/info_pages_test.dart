@@ -139,7 +139,7 @@ void main() {
         'Careers',
         'Contact Us',
         'Privacy Policy',
-        'Terms & Condition',
+        'Terms & Conditions',
         'Cancellation Policy',
       ]);
       expect(InfoPage.fromWebPath('/contact-us'), InfoPage.contactUs);

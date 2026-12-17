@@ -41,9 +41,13 @@ class EinviteShareScreen extends StatefulWidget {
     this.api,
     this.autoStartRender = false,
     this.renderLayers,
+    this.openRsvps = false,
   });
 
   final String cardId;
+
+  /// Start on the RSVPs tab (opened from an "RSVP received" notification).
+  final bool openRsvps;
   final EinviteApi? api;
 
   /// Create the video as soon as the screen opens (after the video editor's
@@ -65,7 +69,7 @@ class _EinviteShareScreenState extends State<EinviteShareScreen> {
   bool _loading = true;
   String? _error;
   int _pageIndex = 0;
-  _Tab _tab = _Tab.links;
+  late _Tab _tab = widget.openRsvps ? _Tab.rsvps : _Tab.links;
   int _rsvpCount = 0;
 
   /// Tells the links and RSVP tabs to refetch (see their `refreshSignal`).

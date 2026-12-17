@@ -5,7 +5,8 @@ import 'package:flutter/services.dart' show SystemUiOverlayStyle;
 import 'package:flutter_html/flutter_html.dart';
 import 'package:http/http.dart' as http;
 import 'package:imageview360/imageview360.dart';
-import 'package:intl/intl.dart' show NumberFormat;
+// import 'package:intl/intl.dart' show NumberFormat;
+import 'package:intl/intl.dart' show DateFormat, NumberFormat;
 import 'package:share_plus/share_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -3176,11 +3177,14 @@ class _VendorDetailsScreenState extends State<VendorDetailsScreen>
     }
 
     // final fallback
-    if (images.isEmpty) {
-      images.add(
-        'https://via.placeholder.com/1200x700?text=No+Image',
-      );
-    }
+    // if (images.isEmpty) {
+    //   images.add(
+    //     'https://via.placeholder.com/1200x700?text=No+Image',
+    //   );
+    // }
+    // 2026-12-17: via.placeholder.com is gone, so this drew a broken image
+    // and a fake "Portfolio · 1 photos". An empty list now means "no photos":
+    // the hero shows the app's own placeholder and Portfolio is hidden.
 
     return images.toList();
   }
@@ -3234,6 +3238,15 @@ class _VendorDetailsScreenState extends State<VendorDetailsScreen>
       }
       return true;
     }).toList();
+  }
+
+  /// "31 Dec 2026" for a deal's end date; the raw value if it won't parse.
+  /// (2026-12-17: it printed the raw "2026-12-31T00:00:00.000Z".)
+  String _dealDate(dynamic value) {
+    final raw = value?.toString() ?? '';
+    final date = DateTime.tryParse(raw);
+    if (date == null) return raw;
+    return DateFormat('d MMM yyyy').format(date.toLocal());
   }
 
   Future<void> _launchExternal(String url) async {
@@ -4065,14 +4078,26 @@ class _VendorDetailsScreenState extends State<VendorDetailsScreen>
     final String website = (attributes['website'] ?? attributes['Website'] ?? vendor['website'] ?? '').toString();
     final List<String> videos = extractVideos(attributes);
     final List<Map<String, dynamic>> deals = extractDeals(attributes);
-    final socialLinks = <MapEntry<IconData, String>>[
-      if (_hasValue(vendor['facebook_link'])) MapEntry(Icons.facebook_rounded, vendor['facebook_link'].toString()),
-      if (_hasValue(vendor['instagram_link'])) MapEntry(Icons.camera_alt_rounded, vendor['instagram_link'].toString()),
-      if (_hasValue(vendor['twitter_link'])) MapEntry(Icons.alternate_email_rounded, vendor['twitter_link'].toString()),
-      if (_hasValue(vendor['pinterest_link'])) MapEntry(Icons.push_pin_rounded, vendor['pinterest_link'].toString()),
-      if (_hasValue(vendor['linkedin_link'])) MapEntry(Icons.business_center_rounded, vendor['linkedin_link'].toString()),
-      if (_hasValue(vendor['youtube_link'])) MapEntry(Icons.smart_display_rounded, vendor['youtube_link'].toString()),
-      if (_hasValue(vendor['threads_link'])) MapEntry(Icons.tag_rounded, vendor['threads_link'].toString()),
+    // final socialLinks = <MapEntry<IconData, String>>[
+    //   if (_hasValue(vendor['facebook_link'])) MapEntry(Icons.facebook_rounded, vendor['facebook_link'].toString()),
+    //   if (_hasValue(vendor['instagram_link'])) MapEntry(Icons.camera_alt_rounded, vendor['instagram_link'].toString()),
+    //   if (_hasValue(vendor['twitter_link'])) MapEntry(Icons.alternate_email_rounded, vendor['twitter_link'].toString()),
+    //   if (_hasValue(vendor['pinterest_link'])) MapEntry(Icons.push_pin_rounded, vendor['pinterest_link'].toString()),
+    //   if (_hasValue(vendor['linkedin_link'])) MapEntry(Icons.business_center_rounded, vendor['linkedin_link'].toString()),
+    //   if (_hasValue(vendor['youtube_link'])) MapEntry(Icons.smart_display_rounded, vendor['youtube_link'].toString()),
+    //   if (_hasValue(vendor['threads_link'])) MapEntry(Icons.tag_rounded, vendor['threads_link'].toString()),
+    // ];
+    // 2026-12-17: the plain icon circles had no labels and stand-in icons
+    // ("@" for X, a briefcase for LinkedIn), so you couldn't tell which
+    // network each one opened. Each link is now a labelled chip, like Website.
+    final socialLinks = <(String, IconData, String)>[
+      if (_hasValue(vendor['facebook_link'])) ('Facebook', Icons.facebook_rounded, vendor['facebook_link'].toString()),
+      if (_hasValue(vendor['instagram_link'])) ('Instagram', Icons.camera_alt_rounded, vendor['instagram_link'].toString()),
+      if (_hasValue(vendor['twitter_link'])) ('X (Twitter)', Icons.alternate_email_rounded, vendor['twitter_link'].toString()),
+      if (_hasValue(vendor['pinterest_link'])) ('Pinterest', Icons.push_pin_rounded, vendor['pinterest_link'].toString()),
+      if (_hasValue(vendor['linkedin_link'])) ('LinkedIn', Icons.work_outline_rounded, vendor['linkedin_link'].toString()),
+      if (_hasValue(vendor['youtube_link'])) ('YouTube', Icons.smart_display_rounded, vendor['youtube_link'].toString()),
+      if (_hasValue(vendor['threads_link'])) ('Threads', Icons.alternate_email_rounded, vendor['threads_link'].toString()),
     ];
 
     debugPrint("Vendor ID: $vendorId");
@@ -4143,15 +4168,21 @@ class _VendorDetailsScreenState extends State<VendorDetailsScreen>
     // the date picker exactly like the website's `shouldDisableDate` does;
     // an empty list means the vendor has not published a calendar, in which
     // case any future date is accepted.
-    final rawSlots = attributes['available_slots'];
-    final List<DateTime> availableSlots = (rawSlots is List ? rawSlots : const [])
-        .map((slot) {
-          final raw = (slot is Map ? slot['date'] : slot)?.toString() ?? '';
-          if (raw.isEmpty) return null;
-          return DateTime.tryParse(raw.split('T').first);
-        })
-        .whereType<DateTime>()
-        .toList();
+    // final rawSlots = attributes['available_slots'];
+    // final List<DateTime> availableSlots = (rawSlots is List ? rawSlots : const [])
+    //     .map((slot) {
+    //       final raw = (slot is Map ? slot['date'] : slot)?.toString() ?? '';
+    //       if (raw.isEmpty) return null;
+    //       return DateTime.tryParse(raw.split('T').first);
+    //     })
+    //     .whereType<DateTime>()
+    //     .toList();
+    // 2026-12-17: read through upcomingAvailableDates, like the calendar
+    // section and the list card's Send Message. It respects
+    // `availabilityActive == false`, so a vendor who switched availability
+    // off no longer has the picker locked to their old dates.
+    final List<DateTime> availableSlots =
+        upcomingDates.map(DateTime.parse).toList();
     debugPrint("[AVAILABILITY] vendor=$vendorId slots=${availableSlots.length}");
 
     // Any attribute whose key ends in "_master" is the rich per-category
@@ -4320,9 +4351,12 @@ class _VendorDetailsScreenState extends State<VendorDetailsScreen>
                       children: [
                         CarouselSlider.builder(
                           carouselController: _controller,
-                          itemCount: images.length,
+                          // itemCount: images.length,
+                          // One placeholder slide when the listing has no photos.
+                          itemCount: images.isEmpty ? 1 : images.length,
                           itemBuilder: (context, index, real) {
-                            final img = images[index];
+                            // final img = images[index];
+                            final img = images.isEmpty ? '' : images[index];
                             return NetworkImageWidget(
                               url: img,
                               width: double.infinity,
@@ -5033,7 +5067,10 @@ class _VendorDetailsScreenState extends State<VendorDetailsScreen>
                           const SizedBox(height: AppSpacing.xxl),
                           SectionHeader(
                             title: 'Portfolio',
-                            subtitle: '${images.length} photos',
+                            // subtitle: '${images.length} photos',
+                            subtitle: images.length == 1
+                                ? '1 photo'
+                                : '${images.length} photos',
                             accent: true,
                             padding: EdgeInsets.zero,
                           ),
@@ -5182,7 +5219,8 @@ class _VendorDetailsScreenState extends State<VendorDetailsScreen>
                                             Padding(
                                               padding: const EdgeInsets.only(top: 2),
                                               child: Text(
-                                                'Valid till ${deals[i]['endDate']}',
+                                                // 'Valid till ${deals[i]['endDate']}',
+                                                'Valid till ${_dealDate(deals[i]['endDate'])}',
                                                 style: AppText.caption,
                                               ),
                                             ),
@@ -5333,23 +5371,28 @@ class _VendorDetailsScreenState extends State<VendorDetailsScreen>
                                     Icons.email_outlined,
                                   ),
                                 ),
+                              // for (final link in socialLinks)
+                              //   Pressable(
+                              //     onTap: () => _launchExternal(link.value),
+                              //     child: Container(
+                              //       width: 40,
+                              //       height: 40,
+                              //       decoration: BoxDecoration(
+                              //         color: AppColors.surface,
+                              //         shape: BoxShape.circle,
+                              //         border: Border.all(color: AppColors.divider),
+                              //       ),
+                              //       child: Icon(
+                              //         link.key,
+                              //         size: 18,
+                              //         color: AppColors.primary,
+                              //       ),
+                              //     ),
+                              //   ),
                               for (final link in socialLinks)
                                 Pressable(
-                                  onTap: () => _launchExternal(link.value),
-                                  child: Container(
-                                    width: 40,
-                                    height: 40,
-                                    decoration: BoxDecoration(
-                                      color: AppColors.surface,
-                                      shape: BoxShape.circle,
-                                      border: Border.all(color: AppColors.divider),
-                                    ),
-                                    child: Icon(
-                                      link.key,
-                                      size: 18,
-                                      color: AppColors.primary,
-                                    ),
-                                  ),
+                                  onTap: () => _launchExternal(link.$3),
+                                  child: _infoChip(link.$1, link.$2),
                                 ),
                             ],
                           ),

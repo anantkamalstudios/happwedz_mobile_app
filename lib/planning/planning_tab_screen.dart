@@ -14,6 +14,7 @@ import '../core/core.dart';
 import '../einvite1/einvite.dart';
 import '../guestlist/guestlist.dart';
 import '../main.dart' show requireAuthentication;
+import '../notifications/push_service.dart';
 import '../wedding_website/ui/my_wedding_websites_page.dart';
 
 /// The "Planning" bottom-bar tab (2026-12-14): one place for the tools a
@@ -94,6 +95,8 @@ class _PlanningTabScreenState extends State<PlanningTabScreen> {
     super.initState();
     AuthSession.instance.addListener(_onAuthChanged);
     _load();
+    // Planning is a useful moment to ask for notifications (RSVPs, album).
+    PushService.instance.askPermission();
   }
 
   @override

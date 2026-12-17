@@ -45,7 +45,9 @@ enum InfoPage {
   careers('Careers', Icons.work_outline_rounded, '/careers'),
   contactUs('Contact Us', Icons.support_agent_rounded, '/contact-us'),
   privacyPolicy('Privacy Policy', Icons.shield_outlined, '/privacy'),
-  terms('Terms & Condition', Icons.description_outlined, '/terms'),
+  // terms('Terms & Condition', Icons.description_outlined, '/terms'),
+  // 2026-12-17: plural, as the user asked (the web footer says "Condition").
+  terms('Terms & Conditions', Icons.description_outlined, '/terms'),
   cancellationPolicy(
     'Cancellation Policy',
     Icons.event_busy_outlined,

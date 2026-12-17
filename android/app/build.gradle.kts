@@ -20,12 +20,18 @@ plugins {
 
 android {
     namespace = "com.happy.happy_wedz"
-    compileSdk = 36
+    // compileSdk = 36
+    // 2026-12-16: flutter_local_notifications pulls androidx.core 1.19, which
+    // requires compileSdk 37 (checkDebugAarMetadata failed). targetSdk stays
+    // 36, so runtime behaviour on phones does not change.
+    compileSdk = 37
     ndkVersion = "27.0.12077973"
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_11
         targetCompatibility = JavaVersion.VERSION_11
+        // Required by flutter_local_notifications (2026-12-15, push).
+        isCoreLibraryDesugaringEnabled = true
     }
 
     // kotlinOptions {
@@ -40,8 +46,11 @@ android {
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = flutter.minSdkVersion
         targetSdk = 36
-        versionCode = 25
-        versionName = "1.0.25"
+        // versionCode = 25
+        // versionName = "1.0.25"
+        // 2026-12-17: next Play release (push notifications + small UI fixes).
+        versionCode = 26
+        versionName = "1.0.26"
     }
 //    signingConfigs {
 //        release {
@@ -110,6 +119,8 @@ android {
         implementation("com.google.android.gms:play-services-auth:20.7.0")
         implementation("com.facebook.android:facebook-android-sdk:latest.release")
         implementation("com.google.firebase:firebase-analytics")
+        // Pairs with isCoreLibraryDesugaringEnabled (flutter_local_notifications).
+        coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")
     }
 //
 //    buildTypes {

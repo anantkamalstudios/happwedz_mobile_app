@@ -464,15 +464,44 @@ class _EinviteCatalogScreenState extends State<EinviteCatalogScreen> {
       return [
         SliverFillRemaining(
           hasScrollBody: false,
-          child: EmptyState(
-            icon: Icons.auto_awesome_outlined,
-            title: 'No designs match these filters',
-            message: _culture.isNotEmpty || _theme.isNotEmpty
-                ? 'Try a different culture or theme.'
-                : 'New designs are added regularly. Please check back soon.',
-            actionLabel: _filtered ? 'Clear filters' : null,
-            onAction: _filtered ? _clearFilters : null,
-          ),
+          // child: EmptyState(
+          //   icon: Icons.auto_awesome_outlined,
+          //   title: 'No designs match these filters',
+          //   message: _culture.isNotEmpty || _theme.isNotEmpty
+          //       ? 'Try a different culture or theme.'
+          //       : 'New designs are added regularly. Please check back soon.',
+          //   actionLabel: _filtered ? 'Clear filters' : null,
+          //   onAction: _filtered ? _clearFilters : null,
+          // ),
+          // 2026-12-17: the title blamed filters even when none were set (an
+          // empty search, or a card type with no designs yet), and a search
+          // had no way to be cleared from here.
+          child: Builder(builder: (context) {
+            final searching = _search.text.trim().isNotEmpty;
+            return EmptyState(
+              icon: Icons.auto_awesome_outlined,
+              title: searching
+                  ? 'No designs found for "${_search.text.trim()}"'
+                  : (_filtered
+                      ? 'No designs match these filters'
+                      : 'No designs here yet'),
+              message: searching
+                  ? 'Try a different word.'
+                  : (_culture.isNotEmpty || _theme.isNotEmpty
+                      ? 'Try a different culture or theme.'
+                      : 'New designs are added regularly. Please check back soon.'),
+              actionLabel: searching
+                  ? 'Clear search'
+                  : (_filtered ? 'Clear filters' : null),
+              onAction: searching
+                  ? () {
+                      _search.clear();
+                      setState(() {});
+                      _load();
+                    }
+                  : (_filtered ? _clearFilters : null),
+            );
+          }),
         ),
       ];
     }

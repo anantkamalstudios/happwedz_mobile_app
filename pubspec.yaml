@@ -117,6 +117,8 @@ dependencies:
   # lottie needs archive ^4. Both were already in the lock as transitive deps.
   archive: ^4.0.7
   xml: ^6.6.1
+  firebase_messaging: ^16.7.1
+  flutter_local_notifications: ^23.2.0
 dev_dependencies:
   flutter_test:
     sdk: flutter

@@ -1074,51 +1074,87 @@ class ChatService {
   /// (name, image) for one vendor, via the same `GET vendor-services/:id`
   /// endpoint and field-priority order used across the app (see
   /// `vendordetailsscreen.dart`'s `_buildServiceCard`/`_resolveImageUrl`).
+  //
+  // 2026-12-17: `vendor-services/:id` takes a SERVICE id, but this is given a
+  // VENDOR id, so the inbox showed some other business's name and photo
+  // (checked live: vendor 96138 "Alkas Makeover" came back as "Carpe Diem").
+  // Now uses `GET vendor/:id` like the website's inbox (Messages.jsx,
+  // vendorsApi.getVendorById). The old body is kept below as
+  // _fetchVendorSummaryOld.
   static Future<(int, (String, String?))?> _fetchVendorSummary(int vendorId) async {
     try {
       final res = await http.get(
-        Uri.parse('${ApiConfig.apiBase}/vendor-services/$vendorId'),
+        Uri.parse('${ApiConfig.apiBase}/vendor/$vendorId'),
         headers: await _headers(),
       );
       if (res.statusCode != 200) return null;
       final decoded = jsonDecode(res.body);
-      final service = decoded is Map
-          ? (decoded['data'] is Map ? decoded['data'] : decoded)
-          : <String, dynamic>{};
-      final attributes = service['attributes'] ?? {};
-      final vendor = service['vendor'] ?? {};
+      if (decoded is! Map) return null;
+      final vendor = decoded['data'] is Map ? decoded['data'] as Map : decoded;
+      final id = (vendor['id'] as num?)?.toInt();
+      if (id != null && id != vendorId) return null;
 
-      final name = (vendor['businessName'] ??
-              attributes['vendor_name'] ??
-              attributes['Name'])
-          ?.toString();
+      final name = (vendor['businessName'] ?? vendor['name'])?.toString().trim();
       if (name == null || name.isEmpty) return null;
-
-      String image = '';
-      final media = service['media'];
-      if (media is List && media.isNotEmpty) {
-        final first = media[0];
-        image = first is String ? first : (first['url'] ?? '').toString();
-      } else if (media is String) {
-        image = media;
-      } else if (media is Map && media['coverImage'] != null) {
-        image = media['coverImage'].toString();
-      }
-      if (image.isEmpty) {
-        final portfolio = attributes['Portfolio'] ??
-            attributes['portfolio_urls'] ??
-            attributes['portfolio'] ??
-            '';
-        if (portfolio is String && portfolio.isNotEmpty) {
-          image = portfolio.split('|').first;
-        }
-      }
-
-      return (vendorId, (name, image.isEmpty ? null : image));
+      final image =
+          (vendor['profileImage'] ?? vendor['image'] ?? vendor['logo'])
+              ?.toString()
+              .trim();
+      return (
+        vendorId,
+        (name, image == null || image.isEmpty ? null : image),
+      );
     } catch (_) {
       return null;
     }
   }
+
+  // Old lookup (wrong id kind), kept for reference:
+  // static Future<(int, (String, String?))?> _fetchVendorSummaryOld(int vendorId) async {
+  //   try {
+  //     final res = await http.get(
+  //       Uri.parse('${ApiConfig.apiBase}/vendor-services/$vendorId'),
+  //       headers: await _headers(),
+  //     );
+  //     if (res.statusCode != 200) return null;
+  //     final decoded = jsonDecode(res.body);
+  //     final service = decoded is Map
+  //         ? (decoded['data'] is Map ? decoded['data'] : decoded)
+  //         : <String, dynamic>{};
+  //     final attributes = service['attributes'] ?? {};
+  //     final vendor = service['vendor'] ?? {};
+  //
+  //     final name = (vendor['businessName'] ??
+  //             attributes['vendor_name'] ??
+  //             attributes['Name'])
+  //         ?.toString();
+  //     if (name == null || name.isEmpty) return null;
+  //
+  //     String image = '';
+  //     final media = service['media'];
+  //     if (media is List && media.isNotEmpty) {
+  //       final first = media[0];
+  //       image = first is String ? first : (first['url'] ?? '').toString();
+  //     } else if (media is String) {
+  //       image = media;
+  //     } else if (media is Map && media['coverImage'] != null) {
+  //       image = media['coverImage'].toString();
+  //     }
+  //     if (image.isEmpty) {
+  //       final portfolio = attributes['Portfolio'] ??
+  //           attributes['portfolio_urls'] ??
+  //           attributes['portfolio'] ??
+  //           '';
+  //       if (portfolio is String && portfolio.isNotEmpty) {
+  //         image = portfolio.split('|').first;
+  //       }
+  //     }
+  //
+  //     return (vendorId, (name, image.isEmpty ? null : image));
+  //   } catch (_) {
+  //     return null;
+  //   }
+  // }
 
   // --------------------------
   // 1️⃣ CREATE / GET CONVERSATION
@@ -1325,6 +1361,10 @@ class ChatPage extends StatefulWidget {
     required this.vendorId,
   });
 
+  /// The conversation on screen right now, so a push for it is not shown
+  /// on top of it (PushService). Null when no chat is open.
+  static int? activeConversationId;
+
   @override
   State<ChatPage> createState() => _ChatPageState();
 }
@@ -1402,6 +1442,7 @@ class _ChatPageState extends State<ChatPage> {
     conversationId = await ChatService.createOrGetConversation(
       vendorId: widget.vendorId,
     );
+    if (mounted) ChatPage.activeConversationId = conversationId;
 
     if (conversationId == null) {
       debugPrint("❌ No conversation ID!");
@@ -1562,7 +1603,9 @@ class _ChatPageState extends State<ChatPage> {
     final template =
         "Hi ${widget.otherName},\n"
         "I'm planning my event in $venue on $date.\n"
-        "I'm interested in your services."
+        // "I'm interested in your services."
+        // 2026-12-17: the two lines ran together ("services.Could").
+        "I'm interested in your services.\n"
         "Could you please confirm availability and share pricing details?";
 
 
@@ -1628,6 +1671,9 @@ class _ChatPageState extends State<ChatPage> {
   @override
   void dispose() {
     timer?.cancel();
+    if (ChatPage.activeConversationId == conversationId) {
+      ChatPage.activeConversationId = null;
+    }
     super.dispose();
   }
 

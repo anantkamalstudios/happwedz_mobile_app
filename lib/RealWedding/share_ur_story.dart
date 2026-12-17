@@ -2039,7 +2039,9 @@ class _ShareWeddingStoryState extends State<ShareWeddingStory> {
     titleCtrl.addListener(() {
       if (_slugEditedByUser) return;
       _settingSlugProgrammatically = true;
-      slugCtrl.text = titleCtrl.text;
+      // slugCtrl.text = titleCtrl.text;
+      // 2026-12-17: a URL slug, not the title as typed.
+      slugCtrl.text = storySlug(titleCtrl.text);
       _settingSlugProgrammatically = false;
     });
 
@@ -3051,7 +3053,9 @@ class _ShareWeddingStoryState extends State<ShareWeddingStory> {
       Row(children: [
         Expanded(child: _styledTextField(label: "Bride's Outfit", hint: "Describe the bride's outfit", controller: brideOutfitCtrl)),
         const SizedBox(width: 12),
-        Expanded(child: _styledTextField(label: "Groom's Outfit", hint: "e.g. James Wilson", controller: groomOutfitCtrl)),
+        // Expanded(child: _styledTextField(label: "Groom's Outfit", hint: "e.g. James Wilson", controller: groomOutfitCtrl)),
+        // 2026-12-17: the hint was copied from the Groom's Name field.
+        Expanded(child: _styledTextField(label: "Groom's Outfit", hint: "Describe the groom's outfit", controller: groomOutfitCtrl)),
       ]),
       _styledTextField(label: "Special Moments", hint: "Share the most memorable moments from your wedding...", controller: specialMomentsCtrl, maxLines: 4),
     ]);
@@ -3197,7 +3201,9 @@ class _ShareWeddingStoryState extends State<ShareWeddingStory> {
       ];
       final fields = <String, String>{
         'title': titleCtrl.text.trim(),
-        'slug': slugCtrl.text.trim(),
+        // 'slug': slugCtrl.text.trim(),
+        // Cleaned again in case it was typed by hand ("My Story!" → my-story).
+        'slug': storySlug(slugCtrl.text),
         'wedding_date': weddingDateToSend,
         'country': selectedCountry ?? "",
         'city': cityCtrl.text.trim(),
@@ -3519,3 +3525,11 @@ class _ShareWeddingStoryState extends State<ShareWeddingStory> {
     }
   }
 }
+
+/// "Krishna & Radha's Beach Wedding!" → "krishna-radhas-beach-wedding":
+/// lower case, letters and digits only, words joined by single hyphens.
+String storySlug(String text) => text
+    .toLowerCase()
+    .replaceAll(RegExp("['’]"), '')
+    .replaceAll(RegExp(r'[^a-z0-9]+'), '-')
+    .replaceAll(RegExp(r'^-+|-+$'), '');

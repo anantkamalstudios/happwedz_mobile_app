@@ -36,7 +36,10 @@ subprojects {
         afterEvaluate {
             if (plugins.hasPlugin("com.android.library")) {
                 extensions.configure<com.android.build.api.dsl.LibraryExtension>("android") {
-                    compileSdk = 36
+                    // compileSdk = 36
+                    // 2026-12-16: 37, same as the app — androidx.core 1.19
+                    // (flutter_local_notifications) needs compileSdk 37+.
+                    compileSdk = 37
                 }
             }
         }

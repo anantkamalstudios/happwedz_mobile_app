@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'chat_page_new.dart';
+import 'notifications/push_service.dart';
 
 class Inboxscreen extends StatefulWidget {
   const Inboxscreen({super.key});
@@ -30,6 +31,8 @@ class _InboxscreenState extends State<Inboxscreen> with TickerProviderStateMixin
   @override
   void initState() {
     super.initState();
+    // A useful moment to ask for notifications: vendor replies land here.
+    PushService.instance.askPermission();
     _fadeController = AnimationController(
       duration: Duration(milliseconds: 800),
       vsync: this,

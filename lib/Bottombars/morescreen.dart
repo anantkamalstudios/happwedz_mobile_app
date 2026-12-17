@@ -170,9 +170,17 @@ class _MoreOptionsScreenState extends State<MoreOptionsScreen> {
                         title: 'Wishlist',
                         onTap: () => _handleMenuTap(context, 'Wishlist'),
                       ),
+                      // _buildMenuItem(
+                      //   icon: Icons.chat_bubble_outline_rounded,
+                      //   title: 'Inbox',
+                      //   onTap: () => _handleMenuTap(context, 'Inbox'),
+                      // ),
+                      // 2026-12-17: shown as "Messages" (same as the screen title) with a
+                      // filled two-bubble chat icon like the other rows. The tap key stays
+                      // 'Inbox'.
                       _buildMenuItem(
-                        icon: Icons.chat_bubble_outline_rounded,
-                        title: 'Inbox',
+                        icon: Icons.forum_rounded,
+                        title: 'Messages',
                         onTap: () => _handleMenuTap(context, 'Inbox'),
                       ),
                       // Planning tools moved to the Planning tab (2026-12-14); hidden here

@@ -215,6 +215,11 @@ class AuthSession extends ChangeNotifier {
 
   SignOutReason get lastSignOutReason => _lastSignOutReason;
 
+  /// Called by [signOut] before the stored token is cleared (set by
+  /// `PushService` to unregister the device). Kept as a callback so this
+  /// file does not depend on the push code.
+  Future<void> Function()? onBeforeSignOut;
+
   /// Re-reads the stored session and publishes the result.
   ///
   /// Called on startup, when the app resumes (the token may have expired while
@@ -240,6 +245,16 @@ class AuthSession extends ChangeNotifier {
   Future<void> signOut({
     SignOutReason reason = SignOutReason.sessionExpired,
   }) async {
+    // Runs while the auth token still exists, e.g. to remove this phone's
+    // push token from the account (PushService). Never blocks logout.
+    final before = onBeforeSignOut;
+    if (_authenticated && before != null) {
+      try {
+        await before().timeout(const Duration(seconds: 10));
+      } catch (e) {
+        debugPrint('Before-sign-out hook failed: $e');
+      }
+    }
     await UserPrefs.clear();
     // A guest has no previous user's data to protect — and may have a booking
     // draft parked for after sign-in, which must survive.

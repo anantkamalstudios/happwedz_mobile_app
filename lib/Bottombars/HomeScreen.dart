@@ -35,6 +35,8 @@ import 'Vendor.dart';
 // import 'VenuesScreen.dart'; // tab replaced by VendorServicesScreen
 // import 'designstudio1.dart'; // Studio tab hidden for now; restore with it.
 import 'morescreen.dart';
+import '../notifications/notifications_screen.dart';
+import '../notifications/push_service.dart';
 
 // AUDIT NOTE:
 // `HomeScreen` (this class and `_HomeScreenState`, roughly lines 27–950) is an
@@ -1589,6 +1591,11 @@ class _WeddingHomePageState extends State<WeddingHomePage> {
         (decoded is Map ? decoded['data'] : null) ?? [];
     return dataList.map((item) {
       return <String, dynamic>{
+        // 2026-12-17: the id was dropped, so tapping a card opened
+        // BlogArticlePage(blogId: '') → GET /blogs/ → 404. postDate is kept
+        // too so the article preview (BlogSummary.fromJson) has its date.
+        'id': item['id'],
+        'postDate': item['postDate'] ?? '',
         'title': item['title'] ?? 'No Title',
         'shortDescription': item['shortDescription'] ?? '',
         'image': item['image']?.toString() ?? '',
@@ -2840,6 +2847,58 @@ class _WeddingHomePageState extends State<WeddingHomePage> {
                 },
               ),
               const SizedBox(width: AppSpacing.sm),
+              // Bell with the unread count (PushService); signed-in only.
+              ValueListenableBuilder<int>(
+                valueListenable: PushService.instance.unreadCount,
+                builder: (context, unread, _) => Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    _headerIcon(
+                      icon: Icons.notifications_none_rounded,
+                      tooltip: 'Notifications',
+                      onTap: () async {
+                        final loggedIn = await requireAuthentication(
+                          context,
+                          reason: 'Sign in to see your notifications.',
+                        );
+                        if (!mounted || !loggedIn) return;
+                        await Navigator.push(
+                          context,
+                          AnimatedPageRoute(page: const NotificationsScreen()),
+                        );
+                        PushService.instance.refreshUnread();
+                      },
+                    ),
+                    if (unread > 0)
+                      Positioned(
+                        right: -2,
+                        top: -2,
+                        child: IgnorePointer(
+                          child: Container(
+                            constraints: const BoxConstraints(minWidth: 18),
+                            height: 18,
+                            padding: const EdgeInsets.symmetric(horizontal: 4),
+                            alignment: Alignment.center,
+                            decoration: BoxDecoration(
+                              color: Colors.white,
+                              borderRadius: AppRadii.rPill,
+                            ),
+                            child: Text(
+                              unread > 99 ? '99+' : '$unread',
+                              style: AppText.caption.copyWith(
+                                color: AppColors.primary,
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w700,
+                                height: 1,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: AppSpacing.sm),
               _headerIcon(
                 icon: Icons.person_outline_rounded,
                 tooltip: 'Profile',
@@ -2879,8 +2938,11 @@ class _WeddingHomePageState extends State<WeddingHomePage> {
                 },
                 style: AppText.body,
                 decoration: InputDecoration(
+                  // 2026-12-17: the search only covers vendor listings
+                  // (/vendor-services), not ideas.
                   hintText: _selectedCity == null
-                      ? 'Search venues, vendors, ideas…'
+                      // ? 'Search venues, vendors, ideas…'
+                      ? 'Search venues and vendors…'
                       : 'Search vendors in $_selectedCity…',
                   prefixIcon: const Icon(
                     Icons.search_rounded,

@@ -28,6 +28,7 @@ import 'core/core.dart';
 import 'core/services/logging_http_client.dart';
 import 'core/widgets/mandatory_update_gate.dart';
 import 'internetconnection.dart';
+import 'notifications/push_service.dart';
 
 /// Root navigator, so the session can tear down every pushed screen the
 /// moment authentication is lost — from anywhere in the app.
@@ -48,6 +49,10 @@ Future<void> _main() async {
   }
 
   FirebaseAuth.instance.setLanguageCode('en');
+
+  // Push notifications: channels, tap handling, device token. Not awaited so
+  // a slow FCM never delays the first frame; it never throws.
+  unawaited(PushService.instance.init());
 
   // await FirebaseAppCheck.instance.activate(
   //   androidProvider: AndroidProvider.playIntegrity,
