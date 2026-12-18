@@ -426,16 +426,16 @@ class _BudgetPageState extends State<BudgetPage> {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              _summaryItem('Estimated Budget', totalEstimated, Colors.blue),
-              _summaryItem('Total Spent', totalSpent, Colors.orange),
+              Expanded(child: _summaryItem('Estimated Budget', totalEstimated, Colors.blue)),
+              Expanded(child: _summaryItem('Total Spent', totalSpent, Colors.orange)),
             ],
           ),
           const SizedBox(height: 20),
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              _summaryItem('Remaining', remaining, Colors.green),
-              _summaryItem('Final Cost', totalFinalCost, Colors.pink),
+              Expanded(child: _summaryItem('Remaining', remaining, Colors.green)),
+              Expanded(child: _summaryItem('Final Cost', totalFinalCost, Colors.pink)),
             ],
           ),
         ],
@@ -453,6 +453,8 @@ class _BudgetPageState extends State<BudgetPage> {
         Text(
           title == 'Paid %' ? '${value.toStringAsFixed(1)}%' : '₹${value.toStringAsFixed(0)}',
           style: TextStyle(color: color, fontWeight: FontWeight.bold, fontSize: 20),
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
         ),
       ],
     );
@@ -606,10 +608,17 @@ class _BudgetPageState extends State<BudgetPage> {
               children: [
                 DropdownButtonFormField<int>(
                   value: selectedCat >= 0 ? selectedCat : null,
+                  isExpanded: true,
                   items: categories
                       .asMap()
                       .entries
-                      .map((e) => DropdownMenuItem(value: e.key, child: Text(e.value.name)))
+                      .map((e) => DropdownMenuItem(
+                            value: e.key,
+                            child: Text(
+                              e.value.name,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ))
                       .toList(),
                   onChanged: (v) {
                     setState(() {
@@ -636,8 +645,15 @@ class _BudgetPageState extends State<BudgetPage> {
                     }
                     return DropdownButtonFormField<int>(
                       value: subcats.any((s) => s.id == selectedSubcatId) ? selectedSubcatId : null,
+                      isExpanded: true,
                       items: subcats
-                          .map((s) => DropdownMenuItem(value: s.id, child: Text(s.name)))
+                          .map((s) => DropdownMenuItem(
+                                value: s.id,
+                                child: Text(
+                                  s.name,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ))
                           .toList(),
                       onChanged: subcats.isEmpty
                           ? null

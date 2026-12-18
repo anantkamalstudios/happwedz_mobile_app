@@ -66,6 +66,11 @@
   <string>com.googleusercontent.apps</string>
 </array>
 
+<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
+	<string>HappyWedz uses your location to show wedding venues and vendors in your city.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>HappyWedz uses your location to show wedding venues and vendors in your city.</string>
+
 <key>NSPhotoLibraryUsageDescription</key>
 	<string>Happy Wedz needs access to your photo library to allow you to select and upload images.</string>
 

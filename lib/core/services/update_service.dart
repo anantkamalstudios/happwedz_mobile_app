@@ -28,6 +28,14 @@ import 'app_version.dart';
 /// reporting a bogus version and users get locked out.
 const bool kMandatoryUpdateEnabled = true;
 
+/// Whether the blocking update wall may appear on iOS.
+///
+/// Kept false: App Review runs while the previous release is still the live
+/// App Store version, so a blocking popup there locks reviewers out (rejected
+/// under Guideline 2.1(a)). iOS users update through the App Store as usual;
+/// only Android enforces the wall.
+const bool kMandatoryUpdateOnIos = false;
+
 /// Storefront to query, as a two-letter country code.
 ///
 /// Play and the App Store can stage a release per country; this app's
@@ -93,10 +101,18 @@ class UpdateService {
   ///
   /// Never throws.
   Future<UpdateStatus> check({http.Client? client}) async {
-    if (!kMandatoryUpdateEnabled) return const UpdateStatus.unknown();
+    // Debug builds never block: a local build is routinely older than the
+    // store release and must stay usable while developing.
+    if (!kMandatoryUpdateEnabled || kDebugMode) {
+      return const UpdateStatus.unknown();
+    }
 
     // The store listing only exists for the two mobile platforms.
     if (!(Platform.isAndroid || Platform.isIOS)) {
+      return const UpdateStatus.unknown();
+    }
+
+    if (Platform.isIOS && !kMandatoryUpdateOnIos) {
       return const UpdateStatus.unknown();
     }
 

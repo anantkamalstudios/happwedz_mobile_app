@@ -5,6 +5,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../core/config/api_config.dart';
 import '../core/core.dart';
+import '../main.dart' show ensureLoggedIn;
 import 'booking_status.dart';
 import 'bookings_api.dart';
 
@@ -77,10 +78,29 @@ class _MyBookingsScreenState extends State<MyBookingsScreen>
     if (!mounted) return;
     if (_data.signedOut) {
       _data.removeListener(_onData);
-      Navigator.pushNamed(context, '/customer-login');
+      // The app has no named routes ('/customer-login' doesn't exist and
+      // would throw) — prompt sign-in inline instead, matching every other
+      // protected screen, and reload once it succeeds.
+      _promptSignInAndReload();
       return;
     }
     setState(() {});
+  }
+
+  Future<void> _promptSignInAndReload() async {
+    final loggedIn = await ensureLoggedIn(
+      context,
+      message: 'Sign in to view your bookings.',
+    );
+    if (!mounted) return;
+    if (!loggedIn) {
+      Navigator.of(context).maybePop();
+      return;
+    }
+    _data
+      ..signedOut = false
+      ..addListener(_onData)
+      ..loadAll();
   }
 
   @override

@@ -1,13 +1,23 @@
+import 'dart:async';
 import 'dart:convert';
-import 'package:flutter/material.dart';
+import 'dart:typed_data';
 
-import '../core/core.dart';
-import '../core/config/api_config.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:http/http.dart' as http;
+import 'package:intl/intl.dart';
+import 'package:pdf/pdf.dart';
+import 'package:pdf/widgets.dart' as pw;
+import 'package:printing/printing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../authservice.dart';
+import '../core/core.dart';
+import '../core/config/api_config.dart';
+// Guest-first auth: a 401 mid-session re-prompts through the app's single
+// sign-in entry point rather than this screen rolling its own.
+import '../main.dart' show requireAuthentication;
 
 class WeddingTimelinePage extends StatefulWidget {
   const WeddingTimelinePage({super.key});
@@ -20,6 +30,14 @@ class _WeddingTimelinePageState extends State<WeddingTimelinePage>
     with TickerProviderStateMixin {
   // ---- Config ----
   final String baseUrl = ApiConfig.apiBase;
+
+  /// Checklist-scoped "planning start date" — there is no app-wide field for
+  /// this (unlike [UserPrefs.weddingDateKey], which every other screen also
+  /// reads/writes), so it gets its own key, mirroring the website's own
+  /// `saved_start_date` localStorage entry.
+  static const String _startDatePrefsKey = 'checklist_start_date';
+
+  final DateFormat _displayDateFormat = DateFormat('dd/MM/yyyy');
 
   // Dates
   DateTime? startDate;
@@ -54,14 +72,50 @@ class _WeddingTimelinePageState extends State<WeddingTimelinePage>
 
   final GlobalKey<AnimatedListState> _listKey = GlobalKey<AnimatedListState>();
 
+  // Loading / in-flight guards (prevent duplicate taps -> duplicate API calls)
+  bool _isLoadingCategories = false;
+  bool _isLoadingChecklist = false;
+  bool _isAddingTask = false;
+  bool _isGeneratingPdf = false;
+  bool _isPrinting = false;
 
+  /// Task ids currently mid status-change / edit / delete, so their row can
+  /// disable its own controls without freezing the rest of the list.
+  final Set<String> _updatingTaskIds = {};
+
+  /// Set when the checklist or category fetch fails, so a network error is
+  /// distinguishable from a genuinely empty checklist. The website shows an
+  /// inline "Failed to load checklist data" banner for exactly this case;
+  /// before this the app silently rendered its empty state instead, which
+  /// read as "you have no tasks" when the request had actually failed.
+  String? _loadError;
+
+  /// True when the last failure was a 401, so the retry offers sign-in
+  /// instead of a plain retry. Mirrors the website's axios interceptor,
+  /// which logs the user out and redirects to the login page on a 401.
+  bool _loadErrorIsAuth = false;
+
+  /// Which fetch produced [_loadError] — `'categories'` or `'checklist'`.
+  /// A successful fetch clears only its own message: the checklist reloads on
+  /// its own after a task is added, and that success says nothing about
+  /// whether the category list is still missing.
+  String? _loadErrorSource;
+
+  /// Drives the live DD:HH:MM:SS countdown. The website re-renders its
+  /// countdown every second via setInterval; this is the direct equivalent.
+  /// Only runs while a wedding date is set and the screen is mounted.
+  Timer? _countdownTimer;
+
+  /// Bumped once a second by [_countdownTimer]. The countdown box listens to
+  /// this instead of the screen calling `setState`, so a ticking clock
+  /// repaints one small widget rather than rebuilding the whole page —
+  /// including the task list — sixty times a minute.
+  final ValueNotifier<int> _countdownTick = ValueNotifier<int>(0);
 
   @override
   void initState() {
     super.initState();
-    loadWeddingDate();
-
-
+    _loadDates();
 
     // controllers: short stagger
     _cardController1 =
@@ -96,10 +150,67 @@ class _WeddingTimelinePageState extends State<WeddingTimelinePage>
     _loadAuthAndData();
   }
 
+  @override
+  void dispose() {
+    _countdownTimer?.cancel();
+    _countdownTick.dispose();
+    _cardController1.dispose();
+    _cardController2.dispose();
+    _cardController3.dispose();
+    _daysController.dispose();
+    _taskController.dispose();
+    super.dispose();
+  }
+
+  /// Starts (or restarts) the one-second ticker behind the live countdown.
+  /// Cancelled and left stopped when there is no wedding date to count to,
+  /// so an idle screen never holds a repeating timer.
+  void _syncCountdownTimer() {
+    _countdownTimer?.cancel();
+    _countdownTimer = null;
+    if (weddingDate == null) return;
+    _countdownTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!mounted) return;
+      _countdownTick.value++;
+    });
+  }
+
+  /// Remaining time to the wedding, to the second. `hasPassed` flips once the
+  /// date is behind us, and the website then shows a "DAYS AGO" panel instead
+  /// of the four-box countdown — same shape as `countdown` in `Check.jsx`.
+  ({int days, int hours, int minutes, int seconds, bool hasPassed})?
+  get _countdown {
+    final wedding = weddingDate;
+    if (wedding == null) return null;
+    final diff = wedding.difference(DateTime.now());
+    if (diff.inMilliseconds > 0) {
+      return (
+        days: diff.inDays,
+        hours: diff.inHours % 24,
+        minutes: diff.inMinutes % 60,
+        seconds: diff.inSeconds % 60,
+        hasPassed: false,
+      );
+    }
+    // Past weddings count whole days elapsed, rounded up exactly as the
+    // website does (`Math.ceil` over the absolute difference).
+    final elapsed = diff.abs();
+    final days = (elapsed.inMilliseconds / Duration.millisecondsPerDay).ceil();
+    return (days: days, hours: 0, minutes: 0, seconds: 0, hasPassed: true);
+  }
+
   Future<void> _loadAuthAndData() async {
+    if (mounted) {
+      setState(() {
+        _loadError = null;
+        _loadErrorIsAuth = false;
+        _loadErrorSource = null;
+      });
+    }
+
     final prefs = await SharedPreferences.getInstance();
-    final uid = prefs.getInt('user_id');
-    final token = prefs.getString('auth_token');
+    final uid = prefs.getInt(UserPrefs.userIdKey);
+    final token = prefs.getString(UserPrefs.tokenKey);
 
     if (uid != null) {
       _userId = uid.toString();
@@ -120,16 +231,41 @@ class _WeddingTimelinePageState extends State<WeddingTimelinePage>
     await _fetchChecklist();
   }
 
-  Future<void> loadWeddingDate() async {
+  /// Loads both the wedding date (the same app-wide value every other screen
+  /// reads via [UserPrefs.weddingDateKey]) and this screen's own start date.
+  /// AUDIT FIX: the previous version never persisted or reloaded a start
+  /// date at all — it reset to null on every visit. If a previously saved
+  /// combination is already invalid (wedding before start), that is
+  /// surfaced once the widget can show a snackbar, rather than silently
+  /// feeding bad dates into the allocation math (see `_hasValidDateRange`).
+  Future<void> _loadDates() async {
     final prefs = await SharedPreferences.getInstance();
-    final dateStr = prefs.getString('wedding_date');
+    final weddingStr = prefs.getString(UserPrefs.weddingDateKey);
+    final startStr = prefs.getString(_startDatePrefsKey);
 
+    final loadedWedding =
+        (weddingStr != null && weddingStr.isNotEmpty) ? DateTime.tryParse(weddingStr) : null;
+    final loadedStart =
+        (startStr != null && startStr.isNotEmpty) ? DateTime.tryParse(startStr) : null;
+
+    if (!mounted) return;
     setState(() {
-      weddingDate = dateStr != null ? DateTime.parse(dateStr) : null;
+      weddingDate = loadedWedding;
+      startDate = loadedStart;
     });
+    _syncCountdownTimer();
+
+    if (loadedStart != null && loadedWedding != null && loadedWedding.isBefore(loadedStart)) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          AppSnackbar.warning(
+            context,
+            'Your saved wedding date is before your start date. Please correct it.',
+          );
+        }
+      });
+    }
   }
-
-
 
   // Helper to provide headers (include token if available)
   Map<String, String> _headers() {
@@ -140,83 +276,110 @@ class _WeddingTimelinePageState extends State<WeddingTimelinePage>
     return headers;
   }
 
-  // Calculate days difference between startDate and weddingDate
-  int get _differenceDays {
-    if (startDate == null || weddingDate == null) return 0;
-    return weddingDate!.difference(startDate!).inDays;
+  // ---------------------------------------------------------------------
+  // Centralized progress / allocation getters (spec: single source of
+  // truth — nothing below should be recomputed ad hoc inside a widget).
+  // ---------------------------------------------------------------------
+
+  int get _completedCount => _tasks.where((t) => t.isCompleted).length;
+  int get _totalCount => _tasks.length;
+  int get _pendingCount => _tasks.where((t) => t.status == 'pending').length;
+  int get _inProgressCount => _tasks.where((t) => t.status == 'in_progress').length;
+
+  int get _remainingCount {
+    final remaining = _totalCount - _completedCount;
+    return remaining > 0 ? remaining : 0;
   }
 
-  int get _completedCount => _tasks.where((t) => t.done).length;
-  int get _totalCount => _tasks.length;
   double get _progress => _totalCount == 0 ? 0.0 : _completedCount / _totalCount;
 
+  String get _progressLabel => '${(_progress * 100).round()}% Complete';
 
+  /// True only when both dates are set and the wedding date is not before
+  /// the start date. Every allocation / countdown / buffer figure below
+  /// requires this — an invalid combination must never silently produce
+  /// misleading zeros.
+  bool get _hasValidDateRange =>
+      startDate != null && weddingDate != null && !weddingDate!.isBefore(startDate!);
 
-
-
-  /// ✅ Total days between start & wedding
+  /// Total whole days between the start date and the wedding date. The
+  /// wedding day itself is treated as the event, not a planning day.
   int get _totalDays {
-    if (startDate == null || weddingDate == null) return 0;
+    if (!_hasValidDateRange) return 0;
     final diff = weddingDate!.difference(startDate!).inDays;
     return diff > 0 ? diff : 0;
   }
 
-  /// ✅ Days per task (USER-CREATED TASKS ONLY)
-  int get _daysPerTask {
-    if (_tasks.isEmpty) return 0;
-    if (_totalDays == 0) return 0;
+  /// Fair, remainder-aware day distribution across every task (largest
+  /// remainder method).
+  ///
+  /// AUDIT FIX: the previous implementation used
+  /// `(totalDays / taskCount).floor()` for every task, which silently threw
+  /// away `totalDays % taskCount` days — 17 available days across 5 tasks
+  /// used to allocate only 15 of them (3 days each). This distributes every
+  /// day: the first `remainder` tasks get one extra day, so 17 days / 5
+  /// tasks -> 4, 4, 3, 3, 3, summing back to exactly 17.
+  List<_DistributedTask> get _taskAllocations {
+    if (!_hasValidDateRange || _tasks.isEmpty) return [];
 
-    return (_totalDays / _tasks.length).floor();
-  }
-
-
-  /// 🔹 Distributed task data (same as React distributedTasks)
-  List<_DistributedTask> get _distributedTasks {
-    if (startDate == null || weddingDate == null || _tasks.isEmpty) return [];
+    final int totalAvailable = _totalDays;
+    final int n = _tasks.length;
+    final int base = totalAvailable ~/ n;
+    final int remainder = totalAvailable % n;
 
     final List<_DistributedTask> result = [];
-    final perTaskDays = _daysPerTask <= 0 ? 1 : _daysPerTask;
+    DateTime cursor = startDate!;
 
-    DateTime currentDate = startDate!;
-
-    for (final task in _tasks) {
-      final start = currentDate;
-      final end = currentDate.add(Duration(days: perTaskDays - 1));
-
-      result.add(
-        _DistributedTask(
-          task: task,
-          days: perTaskDays,
-          start: start,
-          end: end,
-        ),
-      );
-
-      currentDate = currentDate.add(Duration(days: perTaskDays));
+    for (int i = 0; i < n; i++) {
+      final int days = base + (i < remainder ? 1 : 0);
+      final DateTime start = cursor;
+      final DateTime end = days > 0 ? start.add(Duration(days: days - 1)) : start;
+      result.add(_DistributedTask(task: _tasks[i], days: days, start: start, end: end));
+      cursor = start.add(Duration(days: days));
     }
 
     return result;
   }
 
+  int get _totalAllocatedDays =>
+      _taskAllocations.fold<int>(0, (sum, a) => sum + a.days);
 
+  /// Available window minus what tasks actually consume. Zero tasks means
+  /// nothing has been allocated yet, so the whole window counts as buffer.
+  /// Never negative — the allocation above can never exceed `_totalDays`.
+  int get _unallocatedBufferDays {
+    if (!_hasValidDateRange) return 0;
+    if (_tasks.isEmpty) return _totalDays;
+    final buffer = _totalDays - _totalAllocatedDays;
+    return buffer > 0 ? buffer : 0;
+  }
 
+  /// Countdown from *today* to the wedding date — distinct from
+  /// `_totalDays` (start date -> wedding date). Never negative.
+  int get _remainingCountdownDays {
+    if (weddingDate == null) return 0;
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final wedding = DateTime(weddingDate!.year, weddingDate!.month, weddingDate!.day);
+    final diff = wedding.difference(today).inDays;
+    return diff > 0 ? diff : 0;
+  }
 
-
-
-
-
-
-
-
-
-
-
-
+  bool get _weddingDateHasPassed {
+    if (weddingDate == null) return false;
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final wedding = DateTime(weddingDate!.year, weddingDate!.month, weddingDate!.day);
+    return wedding.isBefore(today);
+  }
 
   // ---------------- API CALLS ----------------
 
   // Fetch vendor types + subcategories -> flatten to subcategories list
   Future<void> _fetchCategories() async {
+    if (!mounted) return;
+    setState(() => _isLoadingCategories = true);
+
     try {
       final uri = Uri.parse("${ApiConfig.apiBase}/vendor-types/with-subcategories/all");
       debugPrint('📡 GET categories -> $uri');
@@ -248,52 +411,142 @@ class _WeddingTimelinePageState extends State<WeddingTimelinePage>
 
         if (!mounted) return;
         setState(() {
-          if (_subcategories.isNotEmpty) {
+          if (_subcategories.isNotEmpty && _selectedCategory.isEmpty) {
             _selectedCategory = _subcategories.first.id;
           }
         });
+        _clearLoadError('categories');
       } else {
         debugPrint("❌ Category fetch failed ${res.statusCode}");
+        // Without categories every task renders as "Unknown" and the Add
+        // form has nothing to pick, so this failure has to be visible too.
+        _setLoadError(
+          'Could not load vendor categories.',
+          isAuth: res.statusCode == 401,
+          source: 'categories',
+        );
       }
     } catch (e) {
       debugPrint("❌ Category fetch error: $e");
+      _setLoadError('Could not load vendor categories.', source: 'categories');
+    } finally {
+      if (mounted) setState(() => _isLoadingCategories = false);
     }
   }
 
+  /// Records a load failure for the inline error panel.
+  ///
+  /// The category fetch always runs first, so a plain "couldn't load
+  /// categories" would otherwise mask the real cause when the session has
+  /// expired — and the user would be offered a Retry that can only fail
+  /// again. An auth failure therefore takes precedence over an existing
+  /// non-auth message; otherwise the first failure stands.
+  void _setLoadError(String message, {bool isAuth = false, required String source}) {
+    if (!mounted) return;
+    if (_loadError != null && !(isAuth && !_loadErrorIsAuth)) return;
+    setState(() {
+      _loadError = message;
+      _loadErrorIsAuth = isAuth;
+      _loadErrorSource = source;
+    });
+  }
+
+  /// Clears the panel once [source]'s own fetch has succeeded, leaving a
+  /// message that came from the *other* fetch in place.
+  void _clearLoadError(String source) {
+    if (!mounted) return;
+    if (_loadError == null || _loadErrorSource != source) return;
+    setState(() {
+      _loadError = null;
+      _loadErrorIsAuth = false;
+      _loadErrorSource = null;
+    });
+  }
+
+  /// Re-runs both fetches from a clean slate. Backs the Retry button and the
+  /// pull-to-refresh gesture.
+  Future<void> _reloadAll() async {
+    if (!mounted) return;
+    setState(() {
+      _loadError = null;
+      _loadErrorIsAuth = false;
+      _loadErrorSource = null;
+    });
+    await _fetchCategories();
+    await _fetchChecklist();
+  }
+
+  /// Retry entry point for the error panel. A 401 means the session expired
+  /// while the screen was open, so it routes through the app's shared
+  /// sign-in flow first — matching the website, whose axios interceptor
+  /// sends a 401 straight to the login page.
+  Future<void> _retryLoad() async {
+    if (_loadErrorIsAuth) {
+      final signedIn = await requireAuthentication(
+        context,
+        reason: 'Sign in again to load your wedding checklist.',
+      );
+      if (!signedIn || !mounted) return;
+      // The sign-in wrote a new token; pick it up before refetching.
+      await _loadAuthAndData();
+      return;
+    }
+    await _reloadAll();
+  }
 
   // Fetch checklist for the user
   Future<void> _fetchChecklist() async {
+    if (!mounted) return;
+    setState(() => _isLoadingChecklist = true);
+
     try {
       debugPrint("🔎 Fetching checklist…");
 
       final prefs = await SharedPreferences.getInstance();
-      final token = prefs.getString("auth_token") ?? "";
-      final userId = prefs.getInt("user_id");
+      final token = prefs.getString(UserPrefs.tokenKey) ?? "";
+      final userId = prefs.getInt(UserPrefs.userIdKey);
 
       debugPrint("🔐 Loaded user_id: $userId");
       debugPrint("🔐 Token length: ${token.length}");
 
       if (userId == null) {
         debugPrint("❌ No user ID found");
+        // No stored session: the checklist belongs to a user, so this is an
+        // auth problem rather than an empty list. Surfaced as such instead
+        // of rendering "No tasks yet" to a signed-out user.
+        _setLoadError(
+          'Sign in to view your wedding checklist.',
+          isAuth: true,
+          source: 'checklist',
+        );
         return;
       }
+
+      // Keep the field copies in step with what was just read, so every other
+      // call in this screen (create/update/delete) uses the same session.
+      _userId = userId.toString();
+      if (token.isNotEmpty) _authToken = token;
 
       final url = "$baseUrl/new-checklist/newChecklist/user/$userId";
       debugPrint("📡 GET → $url");
 
-      final response = await http.get(
-        Uri.parse(url),
-        headers: {
-          "Authorization": "Bearer $token",
-          "Accept": "application/json",
-        },
-      );
+      // AUDIT FIX: this call used to build its headers inline and send a bare
+      // `Bearer ` with no token when none was stored. `_headers()` omits the
+      // header entirely in that case, which is what the server expects.
+      final response = await http.get(Uri.parse(url), headers: _headers());
 
       debugPrint("✅ GET status: ${response.statusCode}");
       if (kDebugMode) debugPrint("📦 GET body: ${response.body}");
 
       if (response.statusCode != 200) {
         debugPrint("❌ Failed GET checklist");
+        _setLoadError(
+          response.statusCode == 401
+              ? 'Your session has expired. Please sign in again.'
+              : 'Failed to load checklist data.',
+          isAuth: response.statusCode == 401,
+          source: 'checklist',
+        );
         return;
       }
 
@@ -302,10 +555,29 @@ class _WeddingTimelinePageState extends State<WeddingTimelinePage>
 
       _tasks.clear();
 
+      String? fallbackStart;
+      String? fallbackWedding;
+
       for (final item in list) {
+        if (item is! Map) continue;
+
+        // AUDIT FIX: this was `item["id"].toString()` at the insert below,
+        // which throws on a null id and aborts the *entire* parse — one bad
+        // row emptied the whole checklist. A row with no id also can't be
+        // updated or deleted (the id is the path parameter), so it is skipped
+        // rather than rendered as an un-actionable task.
+        final rawId = item["id"];
+        if (rawId == null) {
+          debugPrint("⚠️ Skipping checklist row with no id: $item");
+          continue;
+        }
+
         final text = item["text"]?.toString() ?? "";
         final status = item["status"]?.toString() ?? "";
         final subId = item["vendor_subcategory_id"]?.toString() ?? "";
+
+        fallbackStart ??= item["start_date"]?.toString();
+        fallbackWedding ??= item["wedding_date"]?.toString();
 
         // find category name based on vendor_subcategory_id
         String categoryName = "Unknown";
@@ -318,26 +590,40 @@ class _WeddingTimelinePageState extends State<WeddingTimelinePage>
 
         _tasks.add(
           _TaskItem(
-            id: item["id"].toString(), // 🔥 REQUIRED
+            id: rawId.toString(),
             title: text,
             category: categoryName,
-            done: status == "completed",
+            status: status,
           ),
         );
-
       }
 
       debugPrint("✅ Loaded tasks count: ${_tasks.length}");
 
+      // Only used when the user has never picked dates on this device —
+      // mirrors the website's own fallback in `Check.jsx`.
+      if (startDate == null && fallbackStart != null && fallbackStart.isNotEmpty) {
+        startDate = DateTime.tryParse(fallbackStart.split('T').first);
+      }
+      if (weddingDate == null && fallbackWedding != null && fallbackWedding.isNotEmpty) {
+        weddingDate = DateTime.tryParse(fallbackWedding.split('T').first);
+      }
+
       // Guarded: the user can leave the checklist while the request runs.
       if (!mounted) return;
       setState(() {});
-
+      // This fetch also runs on its own after a task is added, so a stale
+      // panel from an earlier failure has to come down when it succeeds.
+      _clearLoadError('checklist');
+      // A wedding date may have just arrived from the server fallback above.
+      _syncCountdownTimer();
     } catch (e) {
       debugPrint("❌ Checklist fetch error: $e");
+      _setLoadError('Failed to load checklist data.', source: 'checklist');
+    } finally {
+      if (mounted) setState(() => _isLoadingChecklist = false);
     }
   }
-
 
   // Helper: format DateTime to yyyy-MM-dd (API expects this)
   String _fmtDate(DateTime d) {
@@ -349,13 +635,15 @@ class _WeddingTimelinePageState extends State<WeddingTimelinePage>
 
   Future<void> saveUserSession(String token, int userId) async {
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setString('auth_token', token);
-    await prefs.setInt('user_id', userId);
-    debugPrint("✅ Token saved: $token");
+    await prefs.setString(UserPrefs.tokenKey, token);
+    await prefs.setInt(UserPrefs.userIdKey, userId);
+    // AUDIT FIX (security): debugPrint is not compiled out of release builds,
+    // so logging the raw token wrote a live session credential to the device
+    // log on every app. Only presence/length is logged now, matching the
+    // pattern already used elsewhere in this file.
+    debugPrint("✅ Token saved: length=${token.length}");
     debugPrint("✅ UserID saved: $userId");
   }
-
-
 
   // POST create new checklist
   Future<bool> _createChecklistOnServer({
@@ -370,15 +658,21 @@ class _WeddingTimelinePageState extends State<WeddingTimelinePage>
         return false;
       }
 
+      // The website posts `userId` (camelCase) here — see `addChecklist()` in
+      // `Check.jsx` — while this app has always posted `user_id`. The server
+      // source is not in this repo, so which key it reads cannot be verified
+      // statically, and creating tasks does work today with `user_id`. Both
+      // keys carry the same value so the request satisfies either contract;
+      // an unused extra field is ignored by the handler.
       final body = {
         "start_date": startDateString,
         "wedding_date": weddingDateString,
         "status": "pending",
         "text": text,
+        "userId": _userId!,
         "user_id": _userId!,
         "vendor_subcategory_id": vendorSubcategoryId,
       };
-
 
       debugPrint("📤 POST BODY → ${json.encode(body)}");
 
@@ -388,7 +682,6 @@ class _WeddingTimelinePageState extends State<WeddingTimelinePage>
         headers: {..._headers(), 'Content-Type': 'application/json'},
         body: json.encode(body),
       );
-
 
       debugPrint("✅ CREATE RESPONSE status: ${res.statusCode}");
       if (kDebugMode) debugPrint("✅ CREATE RESPONSE body: ${res.body}");
@@ -400,88 +693,57 @@ class _WeddingTimelinePageState extends State<WeddingTimelinePage>
     }
   }
 
-  // ---------------- UI / Task logic (preserve original design) ----------------
+  // PUT update (text and/or status) — the one real update endpoint the
+  // backend exposes; edit and status-change both funnel through this.
+  Future<bool> _updateChecklistOnServer(String id, Map<String, dynamic> fields) async {
+    try {
+      final uri = Uri.parse("$baseUrl/new-checklist/update/$id");
+      final res = await http.put(
+        uri,
+        headers: {..._headers(), 'Content-Type': 'application/json'},
+        body: json.encode(fields),
+      );
 
-  // Add a new task (animated insert + POST to server)
-  void _addTask() async {
-    final text = _taskController.text.trim();
-    if (text.isEmpty) {
-      AppSnackbar.warning(context, 'Please enter a task name.');
-      return;
-    }
-    if (startDate == null || weddingDate == null) {
-      AppSnackbar.warning(context, 'Please select both dates.');
-      return;
-    }
-    if (_selectedCategory.isEmpty) {
-      AppSnackbar.warning(context, 'Please select a category.');
-      return;
-    }
+      debugPrint("✏️ UPDATE status: ${res.statusCode}");
+      if (kDebugMode) debugPrint("✏️ UPDATE body: ${res.body}");
 
-    final start = _fmtDate(startDate!);
-    final wed = _fmtDate(weddingDate!);
-    final vendorSubId = _selectedCategory;
-
-    // Optimistically insert task locally
-    final sub = _subcategories.firstWhere(
-          (s) => s.id == vendorSubId,
-      orElse: () => _VendorSubcategory(id: vendorSubId, name: vendorSubId),
-    );
-
-    final task = _TaskItem(
-      id: DateTime.now().millisecondsSinceEpoch.toString(),
-      title: text,
-      category: sub.name,
-    );
-    setState(() {
-      _tasks.insert(0, task);
-      _listKey.currentState?.insertItem(0, duration: const Duration(milliseconds: 450));
-    });
-
-    // Clear input
-    _taskController.clear();
-
-    // Show feedback: "Adding task..."
-    AppSnackbar.info(context, 'Adding task…');
-
-    // Post to server
-    final ok = await _createChecklistOnServer(
-      text: text,
-      startDateString: start,
-      weddingDateString: wed,
-      vendorSubcategoryId: vendorSubId,
-    );
-
-    if (ok) {
-      AppSnackbar.success(context, 'Task added to your checklist.');
-      await _fetchChecklist(); // refresh tasks from server
-    } else {
-      // Remove optimistic insert if failed
-      final idx = _tasks.indexWhere((t) => t.title == text && t.category == sub.name);
-      if (idx != -1) {
-        final removed = _tasks.removeAt(idx);
-        _listKey.currentState?.removeItem(
-          idx,
-              (context, animation) => SizeTransition(
-            sizeFactor: animation,
-            axis: Axis.vertical,
-            child: _buildTaskTile(removed, idx, anim: animation),
-          ),
-          duration: const Duration(milliseconds: 380),
-        );
-      }
-      AppSnackbar.error(context, "We couldn't add that task. Please try again.");
+      return res.statusCode == 200 || res.statusCode == 201;
+    } catch (e) {
+      debugPrint("❌ Update checklist error: $e");
+      return false;
     }
   }
 
-
-  // Toggle done
-  void _toggleDone(int index) {
-    setState(() {
-      _tasks[index].done = !_tasks[index].done;
-    });
-    debugPrint('✅ Task toggled: ${_tasks[index].title} -> ${_tasks[index].done}');
+  Future<bool> _updateChecklistStatusOnServer(String id, String status) {
+    return _updateChecklistOnServer(id, {'status': status});
   }
+
+  Future<bool> _updateChecklistTextOnServer(String id, String text) {
+    return _updateChecklistOnServer(id, {'text': text});
+  }
+
+  /// Best-effort persistence of both dates to the backend, mirroring the
+  /// website's `PUT /new-checklist/update-wedding-date` call. Non-blocking:
+  /// a failure here just means the dates stay local for now, same as the
+  /// website's own try/catch-and-warn.
+  Future<void> _updateWeddingDatesOnServer() async {
+    if (_userId == null || startDate == null || weddingDate == null) return;
+    try {
+      final uri = Uri.parse("$baseUrl/new-checklist/update-wedding-date");
+      await http.put(
+        uri,
+        headers: {..._headers(), 'Content-Type': 'application/json'},
+        body: json.encode({
+          'userId': _userId,
+          'weddingDate': _fmtDate(weddingDate!),
+          'startDate': _fmtDate(startDate!),
+        }),
+      );
+    } catch (e) {
+      debugPrint('⚠️ Could not save dates to backend: $e');
+    }
+  }
+
   Future<bool> _deleteChecklistOnServer(String taskId) async {
     try {
       final uri = Uri.parse("$baseUrl/new-checklist/delete/$taskId");
@@ -501,13 +763,145 @@ class _WeddingTimelinePageState extends State<WeddingTimelinePage>
     }
   }
 
+  // ---------------- UI / Task logic (preserve original design) ----------------
+
+  // Add a new task (animated insert + POST to server)
+  void _addTask() async {
+    if (_isAddingTask) return; // prevent duplicate taps -> duplicate creates
+
+    if (_selectedCategory.isEmpty) {
+      AppSnackbar.warning(context, 'Please select a vendor category.');
+      return;
+    }
+
+    final text = _taskController.text.trim();
+    if (text.isEmpty) {
+      AppSnackbar.warning(context, 'Please enter a task name.');
+      return;
+    }
+    if (startDate == null || weddingDate == null) {
+      AppSnackbar.warning(context, 'Please select both dates.');
+      return;
+    }
+    if (!_hasValidDateRange) {
+      AppSnackbar.warning(context, 'Wedding date cannot be before start date.');
+      return;
+    }
+
+    // AUDIT: confirmed live against the real backend — `/new-checklist/create`
+    // returns 400 "Wedding is too near (less than 8 days left)" once the
+    // wedding date is inside that window, matching the website's own
+    // pre-check in `Check.jsx`. Checked here too so the user gets this
+    // specific reason instead of the generic "couldn't add" failure message.
+    // AUDIT FIX: this compared against `DateTime.now()`, so it measured from
+    // the current time of day and truncated a partial day — at 8 days out the
+    // countdown card could read "8 days left" while this check rejected the
+    // task. `_remainingCountdownDays` is midnight-normalized, so both figures
+    // now come from the same calendar-day arithmetic.
+    final daysToWedding = _remainingCountdownDays;
+    if (daysToWedding < 8) {
+      AppSnackbar.warning(
+        context,
+        'Your wedding is too near to add new checklist tasks (less than 8 days left).',
+      );
+      return;
+    }
+
+    final start = _fmtDate(startDate!);
+    final wed = _fmtDate(weddingDate!);
+    final vendorSubId = _selectedCategory;
+
+    // Optimistically insert task locally
+    final sub = _subcategories.firstWhere(
+          (s) => s.id == vendorSubId,
+      orElse: () => _VendorSubcategory(id: vendorSubId, name: vendorSubId),
+    );
+
+    final tempId = 'temp-${DateTime.now().millisecondsSinceEpoch}';
+    final task = _TaskItem(id: tempId, title: text, category: sub.name);
+
+    setState(() {
+      _isAddingTask = true;
+      _tasks.insert(0, task);
+      _listKey.currentState?.insertItem(0, duration: const Duration(milliseconds: 450));
+    });
+
+    // Clear input
+    _taskController.clear();
+
+    // Post to server
+    final ok = await _createChecklistOnServer(
+      text: text,
+      startDateString: start,
+      weddingDateString: wed,
+      vendorSubcategoryId: vendorSubId,
+    );
+
+    if (!mounted) return;
+
+    if (ok) {
+      AppSnackbar.success(context, 'Task added successfully.');
+      await _fetchChecklist(); // refresh tasks from server (real id, allocation, etc.)
+    } else {
+      // Remove optimistic insert if failed — matched by the temp id, not by
+      // title/category (two tasks can share both).
+      final idx = _tasks.indexWhere((t) => t.id == tempId);
+      if (idx != -1) {
+        final removed = _tasks.removeAt(idx);
+        _listKey.currentState?.removeItem(
+          idx,
+              (context, animation) => SizeTransition(
+            sizeFactor: animation,
+            axis: Axis.vertical,
+            child: _buildTaskTile(removed, idx, anim: animation),
+          ),
+          duration: const Duration(milliseconds: 380),
+        );
+      }
+      AppSnackbar.error(context, "We couldn't add that task. Please try again.");
+    }
+
+    if (mounted) setState(() => _isAddingTask = false);
+  }
+
+  /// Status change (Pending / In Progress / Done) — optimistic update, then
+  /// the real update API; rolled back on failure so the UI can never end up
+  /// showing something the backend doesn't actually have.
+  Future<void> _changeTaskStatus(_TaskItem task, String newStatus) async {
+    if (_updatingTaskIds.contains(task.id)) return;
+
+    final normalized = _TaskItem._normalizeStatus(newStatus);
+    if (task.status == normalized) return;
+
+    final oldStatus = task.status;
+    setState(() {
+      _updatingTaskIds.add(task.id);
+      task.status = normalized;
+    });
+
+    final ok = await _updateChecklistStatusOnServer(task.id, normalized);
+
+    if (!mounted) return;
+
+    if (ok) {
+      AppSnackbar.success(context, 'Task status updated.');
+    } else {
+      setState(() => task.status = oldStatus);
+      AppSnackbar.error(context, 'Unable to update task status. Please try again.');
+    }
+
+    setState(() => _updatingTaskIds.remove(task.id));
+  }
 
   // Remove task
-  void _removeTask(int index) async {
+  Future<void> _removeTask(int index) async {
+    if (index < 0 || index >= _tasks.length) return;
     final removed = _tasks[index];
+    if (_updatingTaskIds.contains(removed.id)) return;
 
     // Optimistic UI remove
     setState(() {
+      _updatingTaskIds.add(removed.id);
       _tasks.removeAt(index);
     });
 
@@ -526,18 +920,27 @@ class _WeddingTimelinePageState extends State<WeddingTimelinePage>
     // 🔥 DELETE FROM BACKEND
     final ok = await _deleteChecklistOnServer(removed.id);
 
-    if (!ok) {
-      // rollback if API fails
-      setState(() {
-        _tasks.insert(index, removed);
-        _listKey.currentState?.insertItem(index);
-      });
+    if (!mounted) return;
 
+    if (ok) {
+      AppSnackbar.success(context, 'Task deleted successfully.');
+      setState(() => _updatingTaskIds.remove(removed.id));
+    } else {
+      // rollback if API fails — restore at (as close as possible to) its
+      // original position, including its allocation via the recomputed
+      // `_taskAllocations` getter (there is nothing extra to restore there,
+      // it derives from `_tasks` automatically).
+      final restoreIndex = index <= _tasks.length ? index : _tasks.length;
+      setState(() {
+        _tasks.insert(restoreIndex, removed);
+        _updatingTaskIds.remove(removed.id);
+      });
+      _listKey.currentState?.insertItem(restoreIndex);
       AppSnackbar.error(context, "We couldn't delete that task. Please try again.");
     }
   }
 
-  // Date pickers with prints
+  // Date pickers with validation + best-effort persistence
   Future<void> _pickStartDate() async {
     final picked = await showDatePicker(
       context: context,
@@ -549,12 +952,24 @@ class _WeddingTimelinePageState extends State<WeddingTimelinePage>
         child: child!,
       ),
     );
-    if (picked != null) {
-      setState(() => startDate = picked);
-      debugPrint('📅 Start Date set: $picked');
-      // animate days box re-bounce
-      _daysController.forward(from: 0.0);
+    if (picked == null || !mounted) return;
+
+    // AUDIT FIX: the previous version never checked the start date against
+    // an already-selected wedding date, so a start date after the wedding
+    // date was silently accepted (see spec item: date validation).
+    if (weddingDate != null && picked.isAfter(weddingDate!)) {
+      AppSnackbar.warning(context, 'Start date cannot be after the wedding date.');
+      return;
     }
+
+    setState(() => startDate = picked);
+    debugPrint('📅 Start Date set: $picked');
+    // animate days box re-bounce
+    _daysController.forward(from: 0.0);
+
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_startDatePrefsKey, _fmtDate(picked));
+    await _updateWeddingDatesOnServer();
   }
 
   Future<void> _pickWeddingDate() async {
@@ -571,19 +986,235 @@ class _WeddingTimelinePageState extends State<WeddingTimelinePage>
       ),
     );
 
-    if (picked != null) {
-      if (startDate != null && picked.isBefore(startDate!)) {
-        // Just in case, extra safeguard
-        AppSnackbar.warning(context, 'The wedding date cannot be before the start date.');
-        return;
-      }
+    if (picked == null || !mounted) return;
 
-      setState(() => weddingDate = picked);
-      debugPrint('💍 Wedding Date set: $picked');
-      _daysController.forward(from: 0.0);
+    if (startDate != null && picked.isBefore(startDate!)) {
+      // Just in case, extra safeguard
+      AppSnackbar.warning(context, 'The wedding date cannot be before the start date.');
+      return;
+    }
+
+    setState(() => weddingDate = picked);
+    debugPrint('💍 Wedding Date set: $picked');
+    _syncCountdownTimer();
+    _daysController.forward(from: 0.0);
+
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(UserPrefs.weddingDateKey, _fmtDate(picked));
+    await _updateWeddingDatesOnServer();
+  }
+
+  // ---------------- PDF (download / print) ----------------
+
+  pw.Widget _pdfHeaderCell(String text) => pw.Padding(
+    padding: const pw.EdgeInsets.symmetric(horizontal: 6, vertical: 5),
+    child: pw.Text(
+      text,
+      style: pw.TextStyle(fontSize: 8.5, fontWeight: pw.FontWeight.bold, color: PdfColors.blueGrey800),
+    ),
+  );
+
+  pw.Widget _pdfCell(String text, {PdfColor? color}) => pw.Padding(
+    padding: const pw.EdgeInsets.symmetric(horizontal: 6, vertical: 5),
+    child: pw.Text(text, style: pw.TextStyle(fontSize: 8.5, color: color ?? PdfColors.black)),
+  );
+
+  String _statusLabel(String status) {
+    switch (status) {
+      case 'completed':
+        return 'Done';
+      case 'in_progress':
+        return 'In Progress';
+      default:
+        return 'Pending';
     }
   }
 
+  PdfColor _statusPdfColor(String status) {
+    switch (status) {
+      case 'completed':
+        return PdfColors.green700;
+      case 'in_progress':
+        return PdfColors.blue700;
+      default:
+        return PdfColors.amber700;
+    }
+  }
+
+  /// Builds the checklist PDF entirely on-device (no backend PDF endpoint
+  /// exists — mirrors the website's own client-side `@react-pdf/renderer`
+  /// generation in `ChecklistPDF.jsx`, using this project's existing `pdf`
+  /// dependency instead).
+  Future<Uint8List> _generateChecklistPdfBytes() async {
+    final doc = pw.Document();
+    final allocations = _taskAllocations;
+    final now = DateTime.now();
+
+    doc.addPage(
+      pw.MultiPage(
+        pageFormat: PdfPageFormat.a4,
+        margin: const pw.EdgeInsets.all(28),
+        header: (context) => pw.Column(
+          crossAxisAlignment: pw.CrossAxisAlignment.start,
+          children: [
+            pw.Row(
+              mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+              children: [
+                pw.Text(
+                  'HappyWedz',
+                  style: pw.TextStyle(fontSize: 20, fontWeight: pw.FontWeight.bold, color: PdfColors.pink700),
+                ),
+                pw.Column(
+                  crossAxisAlignment: pw.CrossAxisAlignment.end,
+                  children: [
+                    pw.Text('Wedding Checklist', style: pw.TextStyle(fontSize: 13, fontWeight: pw.FontWeight.bold)),
+                    pw.Text('Generated: ${_displayDateFormat.format(now)}', style: pw.TextStyle(fontSize: 8, color: PdfColors.grey700)),
+                  ],
+                ),
+              ],
+            ),
+            pw.SizedBox(height: 6),
+            pw.Divider(color: PdfColors.pink700, thickness: 1.5),
+            pw.SizedBox(height: 8),
+          ],
+        ),
+        footer: (context) => pw.Padding(
+          padding: const pw.EdgeInsets.only(top: 8),
+          child: pw.Text(
+            'Plan your dream wedding at www.happywedz.com',
+            style: pw.TextStyle(fontSize: 7, color: PdfColors.grey700),
+          ),
+        ),
+        build: (context) => [
+          if (startDate != null)
+            pw.Text('Start Date: ${_displayDateFormat.format(startDate!)}', style: const pw.TextStyle(fontSize: 9.5)),
+          if (weddingDate != null)
+            pw.Text('Wedding Date: ${_displayDateFormat.format(weddingDate!)}', style: const pw.TextStyle(fontSize: 9.5)),
+          pw.SizedBox(height: 10),
+          pw.Container(
+            padding: const pw.EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            decoration: pw.BoxDecoration(color: PdfColors.pink50, borderRadius: pw.BorderRadius.circular(4)),
+            child: pw.Row(
+              mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+              children: [
+                pw.Text('Total Tasks: $_totalCount', style: pw.TextStyle(fontSize: 9, fontWeight: pw.FontWeight.bold, color: PdfColors.pink700)),
+                pw.Text('Completed: $_completedCount', style: const pw.TextStyle(fontSize: 9)),
+                pw.Text('Remaining: $_remainingCount', style: const pw.TextStyle(fontSize: 9)),
+                pw.Text('Progress: ${(_progress * 100).round()}%', style: const pw.TextStyle(fontSize: 9)),
+              ],
+            ),
+          ),
+          pw.SizedBox(height: 14),
+          if (_tasks.isEmpty)
+            pw.Text('No tasks found in this wedding checklist.', style: const pw.TextStyle(fontSize: 11))
+          else
+            pw.Table(
+              border: pw.TableBorder.all(color: PdfColors.grey300, width: 0.5),
+              columnWidths: const {
+                0: pw.FlexColumnWidth(1.3),
+                1: pw.FlexColumnWidth(3.2),
+                2: pw.FlexColumnWidth(2.1),
+                3: pw.FlexColumnWidth(1.0),
+                4: pw.FlexColumnWidth(1.4),
+                5: pw.FlexColumnWidth(1.4),
+              },
+              children: [
+                pw.TableRow(
+                  decoration: const pw.BoxDecoration(color: PdfColors.grey100),
+                  children: [
+                    _pdfHeaderCell('Status'),
+                    _pdfHeaderCell('Task'),
+                    _pdfHeaderCell('Category'),
+                    _pdfHeaderCell('Days'),
+                    _pdfHeaderCell('Start'),
+                    _pdfHeaderCell('End'),
+                  ],
+                ),
+                for (int i = 0; i < _tasks.length; i++)
+                  pw.TableRow(
+                    children: [
+                      _pdfCell(_statusLabel(_tasks[i].status), color: _statusPdfColor(_tasks[i].status)),
+                      _pdfCell(_tasks[i].title),
+                      _pdfCell(_tasks[i].category),
+                      _pdfCell(i < allocations.length && allocations[i].days > 0 ? '${allocations[i].days}' : 'N/A'),
+                      _pdfCell(i < allocations.length ? _displayDateFormat.format(allocations[i].start) : '—'),
+                      _pdfCell(i < allocations.length ? _displayDateFormat.format(allocations[i].end) : '—'),
+                    ],
+                  ),
+              ],
+            ),
+          pw.SizedBox(height: 20),
+          pw.Container(
+            padding: const pw.EdgeInsets.all(10),
+            decoration: pw.BoxDecoration(
+              color: PdfColors.grey50,
+              border: pw.Border.all(color: PdfColors.grey300),
+              borderRadius: pw.BorderRadius.circular(4),
+            ),
+            child: pw.Column(
+              crossAxisAlignment: pw.CrossAxisAlignment.start,
+              children: [
+                pw.Text('About HappyWedz', style: pw.TextStyle(fontSize: 9, fontWeight: pw.FontWeight.bold, color: PdfColors.pink700)),
+                pw.SizedBox(height: 3),
+                pw.Text(
+                  "HappyWedz is India's favourite one-stop wedding planning platform - discover verified "
+                  "vendors, and manage guest lists, e-invitations, checklists and budgets, all in one place.",
+                  style: pw.TextStyle(fontSize: 7.5, color: PdfColors.grey700),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+
+    return doc.save();
+  }
+
+  Future<void> _handleDownloadPdf() async {
+    if (_isGeneratingPdf) return;
+    if (_tasks.isEmpty) {
+      AppSnackbar.info(context, 'No tasks to download.');
+      return;
+    }
+    setState(() => _isGeneratingPdf = true);
+    try {
+      final bytes = await _generateChecklistPdfBytes();
+      if (!mounted) return;
+      await Printing.sharePdf(bytes: bytes, filename: 'wedding-checklist.pdf');
+    } catch (e) {
+      debugPrint('❌ PDF generation error: $e');
+      if (mounted) {
+        AppSnackbar.error(context, 'Unable to generate PDF. Please try again.');
+      }
+    } finally {
+      if (mounted) setState(() => _isGeneratingPdf = false);
+    }
+  }
+
+  Future<void> _handlePrint() async {
+    if (_isPrinting) return;
+    if (_tasks.isEmpty) {
+      AppSnackbar.info(context, 'No tasks to print.');
+      return;
+    }
+    setState(() => _isPrinting = true);
+    try {
+      final bytes = await _generateChecklistPdfBytes();
+      if (!mounted) return;
+      await Printing.layoutPdf(
+        onLayout: (format) async => bytes,
+        name: 'wedding-checklist.pdf',
+      );
+    } catch (e) {
+      debugPrint('❌ Print error: $e');
+      if (mounted) {
+        AppSnackbar.error(context, 'Unable to print the checklist. Please try again.');
+      }
+    } finally {
+      if (mounted) setState(() => _isPrinting = false);
+    }
+  }
 
   // ---------------- UI BUILDERS ----------------
   @override
@@ -617,12 +1248,21 @@ class _WeddingTimelinePageState extends State<WeddingTimelinePage>
                       icon: const Icon(Icons.arrow_back, color: Colors.white),
                       onPressed: () => Navigator.pop(context),
                     ),
-                    const Text(
-                      'Wedding Checklist',
-                      style: TextStyle(
-                        color: Colors.white,
-                        fontWeight: FontWeight.bold,
-                        fontSize: 20,
+                    // AUDIT FIX (overflow): the title was an unconstrained
+                    // Text between two fixed 48px boxes, so it overflowed the
+                    // row on narrow phones and at larger accessibility text
+                    // sizes. Expanded + ellipsis makes it shrink instead.
+                    const Expanded(
+                      child: Text(
+                        'Wedding Checklist',
+                        textAlign: TextAlign.center,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontWeight: FontWeight.bold,
+                          fontSize: 20,
+                        ),
                       ),
                     ),
                     const SizedBox(width: 48), // for symmetry
@@ -632,11 +1272,23 @@ class _WeddingTimelinePageState extends State<WeddingTimelinePage>
 
               // 🌸 Body (with your animated cards)
               Expanded(
-                child: SingleChildScrollView(
+                child: RefreshIndicator(
+                  onRefresh: _reloadAll,
+                  color: const Color(0xFFE91E63),
+                  child: SingleChildScrollView(
+                  // Always scrollable so the pull-to-refresh gesture still
+                  // works when the content is shorter than the viewport
+                  // (empty checklist, or a load error).
+                  physics: const AlwaysScrollableScrollPhysics(),
                   padding: const EdgeInsets.all(16),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
+
+                      if (_loadError != null) ...[
+                        _loadErrorPanel(),
+                        const SizedBox(height: 20),
+                      ],
 
                       // CARD 1
                       SlideTransition(
@@ -673,6 +1325,7 @@ class _WeddingTimelinePageState extends State<WeddingTimelinePage>
                     ],
                   ),
                 ),
+                ),
               ),
             ],
           ),
@@ -681,10 +1334,64 @@ class _WeddingTimelinePageState extends State<WeddingTimelinePage>
     );
   }
 
+  /// Inline failure panel. The website shows a dismissible red alert with
+  /// "Failed to load checklist data" for the same case; this adds the retry
+  /// the website lacks, because a phone loses connectivity far more often
+  /// than a desktop browser does.
+  Widget _loadErrorPanel() {
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: const Color(0xFFFEF2F2),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: const Color(0xFFFECACA)),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Icon(Icons.error_outline, color: Color(0xFFDC2626), size: 22),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  _loadError ?? '',
+                  style: const TextStyle(
+                    color: Color(0xFF991B1B),
+                    fontWeight: FontWeight.w600,
+                    fontSize: 14,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                const Text(
+                  'Pull down to refresh, or tap retry.',
+                  style: TextStyle(color: Color(0xFFB91C1C), fontSize: 12),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          TextButton(
+            onPressed: _retryLoad,
+            style: TextButton.styleFrom(
+              foregroundColor: const Color(0xFFDC2626),
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              minimumSize: const Size(0, 36),
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
+            child: Text(_loadErrorIsAuth ? 'Sign in' : 'Retry'),
+          ),
+        ],
+      ),
+    );
+  }
 
   // Task status card
   Widget _taskStatusCard() {
     return _cardWrapper(
+      title: '🕒 TASK STATUS',
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -693,7 +1400,7 @@ class _WeddingTimelinePageState extends State<WeddingTimelinePage>
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text('${_completedCount}/${_totalCount}', style: const TextStyle(color: Colors.black87, fontSize: 26, fontWeight: FontWeight.bold)),
+                Text('$_completedCount/$_totalCount', style: const TextStyle(color: Colors.black87, fontSize: 26, fontWeight: FontWeight.bold)),
                 const SizedBox(height: 4),
                 const Text('Tasks done', style: TextStyle(color: Colors.black54)),
               ]),
@@ -713,6 +1420,15 @@ class _WeddingTimelinePageState extends State<WeddingTimelinePage>
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    _statusCountChip('Pending', _pendingCount, const Color(0xFF92400E), const Color(0xFFFEF3C7)),
+                    _statusCountChip('In Progress', _inProgressCount, const Color(0xFF0369A1), const Color(0xFFE0F2FE)),
+                    _statusCountChip('Done', _completedCount, const Color(0xFF15803D), const Color(0xFFDCFCE7)),
+                  ],
+                ),
+                const SizedBox(height: 14),
                 const Text('Overall Progress', style: TextStyle(fontWeight: FontWeight.w600)),
                 const SizedBox(height: 8),
                 ClipRRect(
@@ -725,12 +1441,38 @@ class _WeddingTimelinePageState extends State<WeddingTimelinePage>
                   ),
                 ),
                 const SizedBox(height: 10),
+                // AUDIT FIX (overflow): three natural-width labels in a
+                // spaceBetween row overflowed once the counts reached two
+                // digits or the user raised their text size. Each gets an
+                // equal share and shrinks to fit instead.
                 Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    Text('${_completedCount} completed', style: const TextStyle(fontSize: 12)),
-                    Text('${_totalCount} total tasks', style: const TextStyle(fontSize: 12)),
-                    Text('${(_progress * 100).round()}% complete', style: const TextStyle(fontSize: 12)),
+                    Expanded(
+                      child: Text(
+                        '$_completedCount completed',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 12),
+                      ),
+                    ),
+                    Expanded(
+                      child: Text(
+                        '$_totalCount total tasks',
+                        textAlign: TextAlign.center,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 12),
+                      ),
+                    ),
+                    Expanded(
+                      child: Text(
+                        _progressLabel,
+                        textAlign: TextAlign.end,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 12),
+                      ),
+                    ),
                   ],
                 )
               ],
@@ -738,13 +1480,56 @@ class _WeddingTimelinePageState extends State<WeddingTimelinePage>
           ),
         ],
       ),
-      title: '🕒 TASK STATUS',
+    );
+  }
+
+  Widget _statusCountChip(String label, int count, Color textColor, Color bgColor) {
+    return Column(
+      children: [
+        Container(
+          width: 42,
+          height: 42,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(color: bgColor, shape: BoxShape.circle),
+          child: Text('$count', style: TextStyle(color: textColor, fontWeight: FontWeight.bold, fontSize: 15)),
+        ),
+        const SizedBox(height: 4),
+        Text(label, style: const TextStyle(fontSize: 11, color: Colors.black54)),
+      ],
+    );
+  }
+
+  /// Shown wherever a set-but-invalid date combination would otherwise
+  /// produce misleading zeros (countdown, buffer, allocation).
+  Widget _invalidDateRangeBanner() {
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: const Color(0xFFFEF2F2),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: const Color(0xFFFECACA)),
+      ),
+      child: const Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(Icons.warning_amber_rounded, color: Color(0xFFDC2626), size: 20),
+          SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              'Your wedding date is before the start date. Please correct the dates above — '
+                  'the countdown and task allocation cannot be calculated until they do.',
+              style: TextStyle(color: Color(0xFF991B1B), fontSize: 12.5, fontWeight: FontWeight.w600),
+            ),
+          ),
+        ],
+      ),
     );
   }
 
   // Timeline card (dates + days)
   Widget _timelineCard() {
     return _cardWrapper(
+      title: '📅 WEDDING CHECKLIST',
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -755,72 +1540,88 @@ class _WeddingTimelinePageState extends State<WeddingTimelinePage>
           const Text('💖 Wedding Date', style: TextStyle(fontWeight: FontWeight.w600)),
           const SizedBox(height: 8),
           _datePickerField(value: weddingDate, label: 'Select wedding date', onTap: _pickWeddingDate),
+          if (startDate != null && weddingDate != null && !_hasValidDateRange) ...[
+            const SizedBox(height: 12),
+            _invalidDateRangeBanner(),
+          ],
           const SizedBox(height: 18),
           ScaleTransition(scale: _scaleDays, child: _fullWidthDaysBox()),
-
-
         ],
       ),
-      title: '📅 WEDDING CHECKLIST',
     );
   }
 
-  // Widget _buildTimeAllocationCard() {
-  //   // Use startDate and weddingDate from the Wedding Timeline section
-  //   if (startDate == null || weddingDate == null) {
-  //     return Padding(
-  //       padding: const EdgeInsets.only(top: 10),
-  //       child: Text(
-  //         "Please select both Start and Wedding Dates to view time allocation.",
-  //         style: TextStyle(color: Colors.grey[700]),
-  //       ),
-  //     );
-  //   }
-  //
-  //   final Duration requiredDuration = const Duration(days: 2);
-  //   final DateTime endDate = startDate!.add(requiredDuration);
-  //   final int bufferDays = weddingDate!.difference(endDate).inDays;
-  //
-  //   String formatDate(DateTime d) =>
-  //       "${d.day.toString().padLeft(2, '0')}/${d.month.toString().padLeft(2, '0')}/${d.year}";
-  //
-  //   return Container(
-  //     width: double.infinity,
-  //     margin: const EdgeInsets.only(top: 15),
-  //     padding: const EdgeInsets.all(16),
-  //     decoration: BoxDecoration(
-  //       color: const Color(0xFFFFF0F5), // light pink background
-  //       borderRadius: BorderRadius.circular(12),
-  //       border: Border.all(color: const Color(0xFFFFC0CB)), // pink border
-  //     ),
-  //     child: Column(
-  //       crossAxisAlignment: CrossAxisAlignment.start,
-  //       children: [
-  //         const Text(
-  //           "Time Allocation",
-  //           style: TextStyle(
-  //             color: Color(0xFFB30059),
-  //             fontWeight: FontWeight.bold,
-  //             fontSize: 16,
-  //           ),
-  //         ),
-  //         const SizedBox(height: 8),
-  //         Text("• 2 days required",
-  //             style: const TextStyle(color: Colors.black87, fontSize: 14)),
-  //         Text("• Start: ${formatDate(startDate!)}",
-  //             style: const TextStyle(color: Colors.black87, fontSize: 14)),
-  //         Text("• End: ${formatDate(endDate)}",
-  //             style: const TextStyle(color: Colors.black87, fontSize: 14)),
-  //         Text("• Remaining buffer: ${bufferDays} days",
-  //             style: const TextStyle(color: Colors.black87, fontSize: 14)),
-  //       ],
-  //     ),
-  //   );
-  // }
+  /// The web version's "Estimated Time Allocation" block — start / end /
+  /// remaining countdown / unallocated buffer. Recomputed on every build
+  /// from the centralized getters above, so it updates automatically
+  /// whenever a date, add, delete, or status change touches them.
+  Widget _buildTimeAllocationCard(List<_DistributedTask> allocations) {
+    if (startDate == null || weddingDate == null) {
+      return Container(
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: Colors.pink.shade100),
+        ),
+        child: Text(
+          'Select both the start date and wedding date above to see the estimated time allocation.',
+          style: TextStyle(color: Colors.grey.shade700, fontSize: 12.5),
+        ),
+      );
+    }
 
+    if (!_hasValidDateRange) {
+      return _invalidDateRangeBanner();
+    }
+
+    final countdownText = _weddingDateHasPassed
+        ? 'Wedding date passed'
+        : 'Remaining countdown: $_remainingCountdownDays day${_remainingCountdownDays == 1 ? '' : 's'}';
+
+    final bufferText = _tasks.isEmpty
+        ? 'Unallocated buffer: $_unallocatedBufferDays day${_unallocatedBufferDays == 1 ? '' : 's'} (no tasks added yet)'
+        : 'Unallocated buffer: $_unallocatedBufferDays day${_unallocatedBufferDays == 1 ? '' : 's'} '
+        '($_totalAllocatedDays days allocated across ${_tasks.length} task${_tasks.length == 1 ? '' : 's'})';
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: const Color(0xFFFFF0F5),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: Colors.pink.shade100),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Row(
+            children: [
+              Icon(Icons.access_time_filled_rounded, size: 16, color: Color(0xFFE91E63)),
+              SizedBox(width: 6),
+              Text(
+                'Estimated Time Allocation',
+                style: TextStyle(fontWeight: FontWeight.w700, color: Color(0xFFB30059), fontSize: 13.5),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Text('•  Start: ${_displayDateFormat.format(startDate!)}', style: const TextStyle(fontSize: 12.5, color: Colors.black87)),
+          const SizedBox(height: 3),
+          Text('•  End: ${_displayDateFormat.format(weddingDate!)}', style: const TextStyle(fontSize: 12.5, color: Colors.black87)),
+          const SizedBox(height: 3),
+          Text('•  $countdownText', style: const TextStyle(fontSize: 12.5, color: Colors.black87)),
+          const SizedBox(height: 3),
+          Text('•  $bufferText', style: const TextStyle(fontSize: 12.5, color: Colors.black87)),
+        ],
+      ),
+    );
+  }
 
   // Checklist card (premium)
   Widget _checklistCard() {
+    final allocations = _taskAllocations;
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -844,29 +1645,80 @@ class _WeddingTimelinePageState extends State<WeddingTimelinePage>
 
               // Download Icon Button
               IconButton(
-                tooltip: "Download",
-                onPressed: () {
-                  AppSnackbar.info(context, 'Download started.');
-                },
-                icon: const Icon(Icons.download_rounded, color: Colors.black87),
+                tooltip: "Download PDF",
+                onPressed: (_isGeneratingPdf || _tasks.isEmpty) ? null : _handleDownloadPdf,
+                icon: _isGeneratingPdf
+                    ? const SizedBox(
+                    width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2))
+                    : const Icon(Icons.download_rounded, color: Colors.black87),
               ),
 
               // Print Icon Button
               IconButton(
                 tooltip: "Print",
-                onPressed: () {
-                  AppSnackbar.info(context, 'Opening the print dialog…');
-                },
-                icon: const Icon(Icons.print_rounded, color: Colors.black87),
+                onPressed: (_isPrinting || _tasks.isEmpty) ? null : _handlePrint,
+                icon: _isPrinting
+                    ? const SizedBox(
+                    width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2))
+                    : const Icon(Icons.print_rounded, color: Colors.black87),
               ),
             ],
           ),
         ),
 
-        const SizedBox(height: 10),
+        const SizedBox(height: 6),
 
-        // ===== OVERALL PROGRESS =====
+        // ===== OVERALL TASK COMPLETION =====
+        Container(
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            color: const Color(0xFFFFF5F8),
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: const Color(0xFFFCE7F3)),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  const Text('Overall Task Completion', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                    decoration: BoxDecoration(color: const Color(0xFFE91E63), borderRadius: BorderRadius.circular(20)),
+                    child: Text(_progressLabel, style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w700)),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(8),
+                child: LinearProgressIndicator(
+                  value: _progress,
+                  minHeight: 10,
+                  backgroundColor: Colors.pink.shade50,
+                  valueColor: const AlwaysStoppedAnimation(Color(0xFFE91E63)),
+                ),
+              ),
+              const SizedBox(height: 14),
+              Wrap(
+                spacing: 18,
+                runSpacing: 10,
+                children: [
+                  _statPill('$_completedCount', 'Tasks Completed', const Color(0xFF10B981)),
+                  _statPill('$_totalCount', 'Total Tasks', const Color(0xFF0F172A)),
+                  _statPill('$_remainingCount', 'Tasks Remaining', const Color(0xFFED1173)),
+                  _statPill('$_unallocatedBufferDays', 'Unallocated Buffer', const Color(0xFF3B82F6)),
+                ],
+              ),
+            ],
+          ),
+        ),
 
+        if (startDate != null && weddingDate != null && !_hasValidDateRange) ...[
+          const SizedBox(height: 14),
+          _invalidDateRangeBanner(),
+        ],
 
         const SizedBox(height: 18),
 
@@ -897,8 +1749,10 @@ class _WeddingTimelinePageState extends State<WeddingTimelinePage>
                 ),
               ),
 
-
               const SizedBox(height: 12),
+
+              const Text('Vendor Category', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Colors.black54)),
+              const SizedBox(height: 6),
 
               // 🔹 CATEGORY FIRST
               Container(
@@ -910,7 +1764,7 @@ class _WeddingTimelinePageState extends State<WeddingTimelinePage>
                   border: Border.all(color: Colors.grey.shade200),
                 ),
                 child: DropdownButtonHideUnderline(
-                  child: _subcategories.isEmpty
+                  child: _isLoadingCategories
                       ? const Padding(
                     padding: EdgeInsets.symmetric(horizontal: 8.0),
                     child: Align(
@@ -918,16 +1772,24 @@ class _WeddingTimelinePageState extends State<WeddingTimelinePage>
                       child: Text('Loading categories...', style: TextStyle(fontSize: 13)),
                     ),
                   )
+                      : _subcategories.isEmpty
+                      ? const Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 8.0),
+                    child: Align(
+                      alignment: Alignment.centerLeft,
+                      child: Text('Select Vendor Category', style: TextStyle(fontSize: 13, color: Colors.black54)),
+                    ),
+                  )
                       : DropdownButton<String>(
-                    value: _selectedCategory.isEmpty
-                        ? _subcategories.first.id
-                        : _selectedCategory,
-                    hint: const Text('Category', style: TextStyle(fontSize: 12)),
+                    value: _selectedCategory.isEmpty ? null : _selectedCategory,
+                    hint: const Text('Select Vendor Category', style: TextStyle(fontSize: 13)),
                     isExpanded: true,
                     items: _subcategories.map((s) {
                       return DropdownMenuItem(value: s.id, child: Text(s.name));
                     }).toList(),
-                    onChanged: (v) {
+                    onChanged: _isAddingTask
+                        ? null
+                        : (v) {
                       if (v != null) {
                         setState(() => _selectedCategory = v);
                       }
@@ -937,6 +1799,9 @@ class _WeddingTimelinePageState extends State<WeddingTimelinePage>
               ),
 
               const SizedBox(height: 12),
+
+              const Text('Task Description', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Colors.black54)),
+              const SizedBox(height: 6),
 
               // 🔹 TASK INPUT BELOW CATEGORY
               Container(
@@ -950,8 +1815,9 @@ class _WeddingTimelinePageState extends State<WeddingTimelinePage>
                 child: Center(
                   child: TextField(
                     controller: _taskController,
+                    enabled: !_isAddingTask,
                     decoration: const InputDecoration.collapsed(
-                      hintText: 'Task name',
+                      hintText: 'Enter task description',
                     ),
                     style: const TextStyle(fontSize: 13),
                     onSubmitted: (_) => _addTask(),
@@ -963,14 +1829,16 @@ class _WeddingTimelinePageState extends State<WeddingTimelinePage>
 
               // 🔹 ADD BUTTON BELOW BOTH
               GestureDetector(
-                onTap: _addTask,
+                onTap: _isAddingTask ? null : _addTask,
                 child: Container(
                   height: 44,
                   width: double.infinity,
                   decoration: BoxDecoration(
                     borderRadius: BorderRadius.circular(10),
-                    gradient: const LinearGradient(
-                      colors: [Color(0xFFE91E63), Color(0xFFF06292)],
+                    gradient: LinearGradient(
+                      colors: _isAddingTask
+                          ? [Colors.grey.shade400, Colors.grey.shade400]
+                          : const [Color(0xFFE91E63), Color(0xFFF06292)],
                       begin: Alignment.topLeft,
                       end: Alignment.bottomRight,
                     ),
@@ -982,22 +1850,41 @@ class _WeddingTimelinePageState extends State<WeddingTimelinePage>
                       ),
                     ],
                   ),
-                  child: const Center(
-                    child: Icon(Icons.add, color: Colors.white, size: 24),
+                  child: Center(
+                    child: _isAddingTask
+                        ? const Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                        ),
+                        SizedBox(width: 10),
+                        Text('Adding…', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w600)),
+                      ],
+                    )
+                        : const Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.add, color: Colors.white, size: 20),
+                        SizedBox(width: 8),
+                        Text('Add Task', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700)),
+                      ],
+                    ),
                   ),
                 ),
               ),
 
               const SizedBox(height: 16),
 
-              // 🔹 REMAINING SAME
-              // _buildTimeAllocationCard(),
+              // 🔹 ESTIMATED TIME ALLOCATION
+              _buildTimeAllocationCard(allocations),
             ],
           ),
         ),
 
-
-
+        const SizedBox(height: 18),
 
         // ===== TASK LIST =====
         Container(
@@ -1019,131 +1906,40 @@ class _WeddingTimelinePageState extends State<WeddingTimelinePage>
               const Text('Your Tasks',
                   style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
               const SizedBox(height: 10),
-              _tasks.isEmpty
-                  ? Column(
-                children: const [
-                  SizedBox(height: 14),
-                  Icon(Icons.list_alt, size: 42, color: Colors.pinkAccent),
-                  SizedBox(height: 8),
-                  Text('No tasks yet — add a task above',
-                      style: TextStyle(color: Colors.black54)),
-                  SizedBox(height: 12),
-                ],
-              )
-                  : AnimatedList(
-                key: _listKey,
-                shrinkWrap: true,
-                physics: const NeverScrollableScrollPhysics(),
-                initialItemCount: _tasks.length,
-                itemBuilder: (context, index, animation) {
-                  final t = _tasks[index];
-                  final int daysAssigned = _daysPerTask;
+              if (_isLoadingChecklist)
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 24),
+                  child: Center(child: CircularProgressIndicator()),
+                )
+              else if (_tasks.isEmpty)
+                const Column(
+                  children: [
+                    SizedBox(height: 14),
+                    Icon(Icons.list_alt, size: 42, color: Colors.pinkAccent),
+                    SizedBox(height: 8),
+                    Text('No tasks yet — add a task above',
+                        style: TextStyle(color: Colors.black54)),
+                    SizedBox(height: 12),
+                  ],
+                )
+              else
+                AnimatedList(
+                  key: _listKey,
+                  shrinkWrap: true,
+                  physics: const NeverScrollableScrollPhysics(),
+                  initialItemCount: _tasks.length,
+                  itemBuilder: (context, index, animation) {
+                    if (index >= _tasks.length) return const SizedBox.shrink();
+                    final task = _tasks[index];
+                    final allocation = index < allocations.length ? allocations[index] : null;
 
-                  return SizeTransition(
-                    sizeFactor: animation,
-                    axis: Axis.vertical,
-                    child: Container(
-                      padding: const EdgeInsets.all(14),
-                      margin: const EdgeInsets.symmetric(vertical: 6, horizontal: 4),
-                      decoration: BoxDecoration(
-                        color: Colors.white,
-                        borderRadius: BorderRadius.circular(12),
-                        boxShadow: [
-                          BoxShadow(
-                            color: Colors.black.withValues(alpha: 0.05),
-                            blurRadius: 6,
-                            offset: const Offset(0, 3),
-                          )
-                        ],
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              Text(
-                                t.category,
-                                style: const TextStyle(
-                                  fontWeight: FontWeight.bold,
-                                  color: Color(0xFFB71C5E),
-                                ),
-                              ),
-                              Expanded(
-                                child: Text(
-                                  t.title,
-                                  textAlign: TextAlign.right,
-                                  style: TextStyle(
-                                    fontWeight: FontWeight.w600,
-                                    color: Colors.black87,
-                                    decoration:
-                                    t.done ? TextDecoration.lineThrough : null,
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-
-                          const SizedBox(height: 10),
-
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              GestureDetector(
-                                onTap: () => _toggleDone(index),
-                                child: Container(
-                                  width: 34,
-                                  height: 34,
-                                  decoration: BoxDecoration(
-                                    shape: BoxShape.circle,
-                                    border: Border.all(color: Colors.grey.shade300),
-                                    color: t.done
-                                        ? Colors.pink.shade50
-                                        : Colors.grey.shade100,
-                                  ),
-                                  child: Icon(
-                                    t.done
-                                        ? Icons.check
-                                        : Icons.radio_button_unchecked,
-                                    color:
-                                    t.done ? Colors.pink : Colors.grey.shade400,
-                                    size: 18,
-                                  ),
-                                ),
-                              ),
-
-                              // ✅ ONLY CALCULATION — NO AUTO TASKS
-                              Text(
-                                daysAssigned > 0 ? '$daysAssigned days' : '--',
-                                style: const TextStyle(
-                                  color: Colors.grey,
-                                  fontWeight: FontWeight.w500,
-                                ),
-                              ),
-
-                              Row(
-                                children: [
-                                  _iconCircleButton(
-                                    icon: Icons.edit_outlined,
-                                    onTap: () => _showEditDialog(index),
-                                  ),
-                                  const SizedBox(width: 8),
-                                  _iconCircleButton(
-                                    icon: Icons.delete_outline,
-                                    onTap: () => _confirmDelete(index),
-                                  ),
-                                ],
-                              ),
-                            ],
-                          ),
-                        ],
-                      ),
-                    ),
-                  );
-                },
-
-
-              ),
+                    return SizeTransition(
+                      sizeFactor: animation,
+                      axis: Axis.vertical,
+                      child: _buildTaskCard(task, index, allocation),
+                    );
+                  },
+                ),
             ],
           ),
         ),
@@ -1153,9 +1949,171 @@ class _WeddingTimelinePageState extends State<WeddingTimelinePage>
     );
   }
 
+  /// One task row: status dropdown, title, category, allocated timeline,
+  /// edit + delete. Mirrors the website's table row, laid out as a card so
+  /// it never has to force a desktop table onto a phone width.
+  Widget _buildTaskCard(_TaskItem task, int index, _DistributedTask? allocation) {
+    final busy = _updatingTaskIds.contains(task.id);
+    final hasAllocation = allocation != null && _hasValidDateRange;
 
+    return Container(
+      padding: const EdgeInsets.all(14),
+      margin: const EdgeInsets.symmetric(vertical: 6, horizontal: 4),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(12),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.05),
+            blurRadius: 6,
+            offset: const Offset(0, 3),
+          )
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              _buildStatusDropdown(task),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  task.title,
+                  textAlign: TextAlign.right,
+                  style: TextStyle(
+                    fontWeight: FontWeight.w600,
+                    color: task.isCompleted ? Colors.black45 : Colors.black87,
+                    decoration: task.isCompleted ? TextDecoration.lineThrough : null,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              const Icon(Icons.storefront_outlined, size: 14, color: Color(0xFFB71C5E)),
+              const SizedBox(width: 4),
+              Expanded(
+                child: Text(
+                  task.category,
+                  style: const TextStyle(fontWeight: FontWeight.w600, color: Color(0xFFB71C5E), fontSize: 12.5),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Icon(Icons.calendar_month_outlined, size: 14, color: Colors.blueGrey),
+              const SizedBox(width: 4),
+              Expanded(
+                child: Text(
+                  hasAllocation
+                      ? '${allocation.days} Day${allocation.days == 1 ? '' : 's'} Allocated  •  '
+                      '${_displayDateFormat.format(allocation.start)} - ${_displayDateFormat.format(allocation.end)}'
+                      : 'Set both dates to see the allocated timeline',
+                  style: const TextStyle(fontSize: 12, color: Colors.black54, fontWeight: FontWeight.w500),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Align(
+            alignment: Alignment.centerRight,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (busy) ...[
+                  const SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  ),
+                  const SizedBox(width: 10),
+                ],
+                _iconCircleButton(
+                  icon: Icons.edit_outlined,
+                  onTap: busy ? null : () => _showEditDialog(index),
+                ),
+                const SizedBox(width: 8),
+                _iconCircleButton(
+                  icon: Icons.delete_outline,
+                  onTap: busy ? null : () => _confirmDelete(index),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 
-  // ---------- REFINED TASK TILE ----------
+  /// Pill-styled dropdown for Pending / In Progress / Done, colour-matched
+  /// to the website's own status colours.
+  Widget _buildStatusDropdown(_TaskItem task) {
+    final busy = _updatingTaskIds.contains(task.id);
+    final colors = _statusColors(task.status);
+
+    return Opacity(
+      opacity: busy ? 0.6 : 1,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
+        decoration: BoxDecoration(
+          color: colors.background,
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(color: colors.border),
+        ),
+        child: DropdownButtonHideUnderline(
+          child: DropdownButton<String>(
+            value: task.status,
+            isDense: true,
+            icon: Icon(Icons.arrow_drop_down, color: colors.text, size: 18),
+            style: TextStyle(color: colors.text, fontSize: 12, fontWeight: FontWeight.w700),
+            dropdownColor: Colors.white,
+            onChanged: busy
+                ? null
+                : (value) {
+              if (value != null) _changeTaskStatus(task, value);
+            },
+            items: const [
+              DropdownMenuItem(value: 'pending', child: Text('Pending')),
+              DropdownMenuItem(value: 'in_progress', child: Text('In Progress')),
+              DropdownMenuItem(value: 'completed', child: Text('Done')),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  _StatusColors _statusColors(String status) {
+    switch (status) {
+      case 'completed':
+        return const _StatusColors(Color(0xFFDCFCE7), Color(0xFF15803D), Color(0xFF86EFAC));
+      case 'in_progress':
+        return const _StatusColors(Color(0xFFE0F2FE), Color(0xFF0369A1), Color(0xFF93C5FD));
+      default:
+        return const _StatusColors(Color(0xFFFEF3C7), Color(0xFF92400E), Color(0xFFFDE047));
+    }
+  }
+
+  Widget _statPill(String value, String label, Color color) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(value, style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: color)),
+        Text(label, style: const TextStyle(fontSize: 11, color: Colors.black54)),
+      ],
+    );
+  }
+
+  // ---------- REFINED TASK TILE (used only as the AnimatedList
+  // insert/remove animation placeholder) ----------
   Widget _buildTaskTile(_TaskItem task, int index, {Animation<double>? anim}) {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 6),
@@ -1175,12 +2133,11 @@ class _WeddingTimelinePageState extends State<WeddingTimelinePage>
         ),
         child: Row(
           children: [
-            Checkbox(
-              value: task.done,
-              onChanged: (_) => _toggleDone(index),
-              activeColor: const Color(0xFFE91E63),
+            Icon(
+              task.isCompleted ? Icons.check_circle : Icons.radio_button_unchecked,
+              color: task.isCompleted ? const Color(0xFFE91E63) : Colors.grey.shade400,
             ),
-            const SizedBox(width: 6),
+            const SizedBox(width: 10),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -1190,8 +2147,8 @@ class _WeddingTimelinePageState extends State<WeddingTimelinePage>
                     style: TextStyle(
                       fontWeight: FontWeight.w600,
                       fontSize: 14,
-                      decoration: task.done ? TextDecoration.lineThrough : null,
-                      color: task.done ? Colors.black54 : Colors.black87,
+                      decoration: task.isCompleted ? TextDecoration.lineThrough : null,
+                      color: task.isCompleted ? Colors.black54 : Colors.black87,
                     ),
                   ),
                   const SizedBox(height: 2),
@@ -1202,19 +2159,14 @@ class _WeddingTimelinePageState extends State<WeddingTimelinePage>
                 ],
               ),
             ),
-            IconButton(
-              icon: const Icon(Icons.delete_outline, color: Colors.black38),
-              onPressed: () => _removeTask(index),
-            ),
           ],
         ),
       ),
     );
   }
 
-
   // small circular icon button used in row
-  Widget _iconCircleButton({required IconData icon, required VoidCallback onTap}) {
+  Widget _iconCircleButton({required IconData icon, required VoidCallback? onTap}) {
     return InkWell(
       onTap: onTap,
       borderRadius: BorderRadius.circular(20),
@@ -1224,44 +2176,92 @@ class _WeddingTimelinePageState extends State<WeddingTimelinePage>
         decoration: BoxDecoration(
           shape: BoxShape.circle,
           border: Border.all(color: Colors.grey.shade300),
-          color: Colors.white,
+          color: onTap == null ? Colors.grey.shade50 : Colors.white,
         ),
-        child: Icon(icon, size: 16, color: Colors.black54),
+        child: Icon(icon, size: 16, color: onTap == null ? Colors.black26 : Colors.black54),
       ),
     );
   }
 
-// Edit dialog to rename a task (updates local model)
+  // Edit dialog: renames a task AND persists it to the backend.
   void _showEditDialog(int index) {
-    final t = _tasks[index];
-    final controller = TextEditingController(text: t.title);
+    if (index < 0 || index >= _tasks.length) return;
+    final task = _tasks[index];
+    final controller = TextEditingController(text: task.title);
+    bool isSaving = false;
 
     showDialog(
       context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Edit task'),
-        content: TextField(controller: controller, decoration: const InputDecoration(hintText: 'Task name')),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
-          ElevatedButton(
-            onPressed: () {
+      builder: (dialogContext) {
+        return StatefulBuilder(
+          builder: (dialogContext, setDialogState) {
+            Future<void> save() async {
               final newText = controller.text.trim();
-              if (newText.isNotEmpty) {
-                setState(() {
-                  t.title = newText;
-                });
-                // optionally: send update to server here if API exists
+              if (newText.isEmpty) {
+                AppSnackbar.warning(context, 'Please enter a task name.');
+                return;
               }
-              Navigator.pop(context);
-            },
-            child: const Text('Save'),
-          ),
-        ],
-      ),
+              if (newText == task.title) {
+                Navigator.pop(dialogContext);
+                return;
+              }
+
+              setDialogState(() => isSaving = true);
+              final oldTitle = task.title;
+              setState(() => task.title = newText);
+
+              // Resolved before the await: `dialogContext` may be unmounted by
+              // the time the request returns (the user can dismiss the dialog
+              // or leave the screen), and the outer `mounted` check below is
+              // about the *page*, not the dialog — it cannot vouch for it.
+              final dialogNavigator = Navigator.of(dialogContext);
+
+              final ok = await _updateChecklistTextOnServer(task.id, newText);
+
+              if (!mounted) return;
+              if (dialogNavigator.canPop()) dialogNavigator.pop();
+
+              if (ok) {
+                AppSnackbar.success(context, 'Task updated successfully.');
+              } else {
+                setState(() => task.title = oldTitle);
+                AppSnackbar.error(context, "We couldn't update that task. Please try again.");
+              }
+            }
+
+            return AlertDialog(
+              title: const Text('Edit task'),
+              content: TextField(
+                controller: controller,
+                autofocus: true,
+                enabled: !isSaving,
+                decoration: const InputDecoration(hintText: 'Task name'),
+                onSubmitted: (_) => save(),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: isSaving ? null : () => Navigator.pop(dialogContext),
+                  child: const Text('Cancel'),
+                ),
+                ElevatedButton(
+                  onPressed: isSaving ? null : save,
+                  child: isSaving
+                      ? const SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                      : const Text('Save'),
+                ),
+              ],
+            );
+          },
+        );
+      },
     );
   }
 
-// Confirm delete dialog (reuses your _removeTask function)
+  // Confirm delete dialog (reuses your _removeTask function)
   void _confirmDelete(int index) {
     showDialog(
       context: context,
@@ -1274,7 +2274,6 @@ class _WeddingTimelinePageState extends State<WeddingTimelinePage>
             onPressed: () {
               Navigator.pop(context);
               _removeTask(index);
-              // optionally: call server delete if available
             },
             child: const Text('Delete'),
           ),
@@ -1283,26 +2282,26 @@ class _WeddingTimelinePageState extends State<WeddingTimelinePage>
     );
   }
 
-
-  // full width days box (difference of start and weddinwedding dates)
+  // full width days box (difference of start and wedding dates)
+  /// Live countdown to the wedding, refreshed every second by
+  /// [_countdownTimer] — the direct equivalent of the website's
+  /// "Countdown to The Big Day" card, including its past-wedding
+  /// "DAYS AGO" variant. Falls back to a prompt when no date is set yet.
   Widget _fullWidthDaysBox() {
-    String message = 'Select both dates';
-    int days = 0;
-    if (startDate != null && weddingDate != null) {
-      days = weddingDate!.difference(startDate!).inDays;
-      if (days >= 0) {
-        message = 'Days until wedding';
-      } else {
-        days = days.abs();
-        message = 'Days since wedding';
-      }
-    }
+    // Rebuilt by the one-second tick alone; the rest of the screen is left
+    // untouched between ticks.
+    return ValueListenableBuilder<int>(
+      valueListenable: _countdownTick,
+      builder: (context, _, __) => _countdownBox(),
+    );
+  }
 
-    debugPrint('📏 Days difference computed: $days ($message)');
+  Widget _countdownBox() {
+    final countdown = _countdown;
 
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.symmetric(vertical: 22, horizontal: 16),
+      padding: const EdgeInsets.symmetric(vertical: 20, horizontal: 12),
       decoration: BoxDecoration(
         color: Colors.pinkAccent.shade100,
         borderRadius: BorderRadius.circular(16),
@@ -1310,13 +2309,99 @@ class _WeddingTimelinePageState extends State<WeddingTimelinePage>
       ),
       child: Column(
         children: [
-          Text('$days', style: const TextStyle(fontSize: 36, fontWeight: FontWeight.bold, color: Colors.white)),
-          const SizedBox(height: 8),
-          Text(message, style: const TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w600)),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              const Icon(Icons.favorite, color: Colors.white, size: 16),
+              const SizedBox(width: 8),
+              Flexible(
+                child: Text(
+                  countdown == null
+                      ? 'Select your wedding date'
+                      : countdown.hasPassed
+                          ? 'Wedding Milestone'
+                          : 'Countdown to The Big Day',
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 14,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          if (countdown == null)
+            const Text(
+              'Set a wedding date to start the countdown.',
+              textAlign: TextAlign.center,
+              style: TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w600),
+            )
+          else if (countdown.hasPassed)
+            Column(
+              children: [
+                Text(
+                  '${countdown.days}',
+                  style: const TextStyle(fontSize: 36, fontWeight: FontWeight.bold, color: Colors.white),
+                ),
+                const SizedBox(height: 6),
+                const Text(
+                  'DAYS AGO',
+                  style: TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w700, letterSpacing: 1),
+                ),
+              ],
+            )
+          else
+            // Expanded boxes + a fixed-width separator keep the four units on
+            // one line at every phone width without overflowing.
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(child: _countdownUnit(countdown.days, 'DAYS')),
+                _countdownSeparator(),
+                Expanded(child: _countdownUnit(countdown.hours, 'HOURS')),
+                _countdownSeparator(),
+                Expanded(child: _countdownUnit(countdown.minutes, 'MINS')),
+                _countdownSeparator(),
+                Expanded(child: _countdownUnit(countdown.seconds, 'SECS')),
+              ],
+            ),
         ],
       ),
     );
   }
+
+  Widget _countdownUnit(int value, String label) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Text(
+            value.toString().padLeft(2, '0'),
+            style: const TextStyle(fontSize: 28, fontWeight: FontWeight.bold, color: Colors.white),
+          ),
+        ),
+        const SizedBox(height: 4),
+        FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Text(
+            label,
+            style: const TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.w700, letterSpacing: 0.8),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _countdownSeparator() => const Padding(
+    padding: EdgeInsets.symmetric(horizontal: 2),
+    child: Text(
+      ':',
+      style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold, color: Colors.white70),
+    ),
+  );
 
   // small reusable card wrapper with gradient header (keeps existing look)
   Widget _cardWrapper({required Widget child, required String title}) {
@@ -1350,23 +2435,88 @@ class _WeddingTimelinePageState extends State<WeddingTimelinePage>
         padding: const EdgeInsets.symmetric(horizontal: 12),
         decoration: BoxDecoration(borderRadius: BorderRadius.circular(10), color: Colors.grey.shade50, border: Border.all(color: Colors.grey.shade300)),
         child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
-          Text(value == null ? label : '${value.day}/${value.month}/${value.year}', style: const TextStyle(color: Colors.black87)),
+          Text(value == null ? label : _displayDateFormat.format(value), style: const TextStyle(color: Colors.black87)),
           const Icon(Icons.calendar_month, color: Colors.grey),
         ]),
       ),
     );
   }
+
+  // AUDIT: superseded by the status dropdown (`_changeTaskStatus`), which
+  // also persists to the backend — this only ever flipped the local model.
+  // Kept commented rather than deleted per project convention.
+  // void _toggleDone(int index) {
+  //   setState(() {
+  //     _tasks[index].done = !_tasks[index].done;
+  //   });
+  //   debugPrint('✅ Task toggled: ${_tasks[index].title} -> ${_tasks[index].done}');
+  // }
 }
 
-// simple model for task item
+/// Small immutable colour triple for a status pill/dropdown.
+class _StatusColors {
+  final Color background;
+  final Color text;
+  final Color border;
+  const _StatusColors(this.background, this.text, this.border);
+}
+
+// Task model. `status` is now the primary state (spec: don't treat a bare
+// `done` bool as the source of truth once the backend provides a real
+// status field); `done` is kept as a compatibility getter/setter since a
+// few places still read/write it as a boolean.
 class _TaskItem {
   final String id;
   String title;
   String category;
-  bool done;
+  String _status;
 
-  _TaskItem({    required this.id,
-    required this.title, required this.category, this.done = false});
+  _TaskItem({
+    required this.id,
+    required this.title,
+    required this.category,
+    String status = 'pending',
+  }) : _status = _normalizeStatus(status);
+
+  String get status => _status;
+  set status(String value) => _status = _normalizeStatus(value);
+
+  bool get isCompleted => _status == 'completed';
+
+  bool get done => isCompleted;
+  set done(bool value) => status = value ? 'completed' : 'pending';
+
+  static String _normalizeStatus(String? raw) => normalizeChecklistStatus(raw);
+}
+
+/// The backend has returned "completed", "done", "in progress",
+/// "in_progress", "Pending", etc. across different call sites over time —
+/// normalize once here so every getter/UI branch can compare against
+/// exactly three canonical values: `pending`, `in_progress`, `completed`.
+///
+/// Top-level (not private to [_TaskItem]) because the Home screen's checklist
+/// summary card reads the *same* endpoint and used to compare the raw string
+/// against "completed" directly — so a row the checklist screen showed as Done
+/// was counted as still-pending on the home card. Both now share this.
+String normalizeChecklistStatus(String? raw) {
+  final normalized = (raw ?? '').trim().toLowerCase().replaceAll('-', '_').replaceAll(' ', '_');
+  if (normalized == 'completed' || normalized == 'done' || normalized == 'complete') {
+    return 'completed';
+  }
+  if (normalized == 'in_progress' || normalized == 'inprogress' || normalized == 'progress') {
+    return 'in_progress';
+  }
+  return 'pending';
+}
+
+/// One pending task as shown on the Home screen's checklist summary card.
+/// Carries the id so the card can mark it done in place, the way the
+/// website's `UpcomingTask.jsx` checkboxes do.
+class HomeChecklistTask {
+  final String id;
+  final String title;
+
+  const HomeChecklistTask({required this.id, required this.title});
 }
 
 // vendor subcategory model
@@ -1377,7 +2527,10 @@ class _VendorSubcategory {
   _VendorSubcategory({required this.id, required this.name});
 }
 
-
+/// One task's computed slice of the planning timeline — `days` is the
+/// AUDIT-FIXED, remainder-aware allocation (see `_taskAllocations` above),
+/// and `start`/`end` are its inclusive date range (never past the wedding
+/// date, since the allocations always sum to `_totalDays`).
 class _DistributedTask {
   final _TaskItem task;
   final int days;
@@ -1391,8 +2544,6 @@ class _DistributedTask {
     required this.end,
   });
 }
-
-
 
 
 // import 'dart:convert';

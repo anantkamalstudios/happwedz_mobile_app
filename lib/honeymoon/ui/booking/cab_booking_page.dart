@@ -16,12 +16,14 @@
 /// a lost verification never loses the booking and never creates a second.
 library;
 
+import 'package:happy_wedz/info_pages/info_pages.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../authservice.dart';
 import '../../../core/core.dart';
+import '../../../main.dart' show requireAuthentication;
 import '../../data/cab_draft_store.dart';
 import '../../data/honeymoon_api.dart';
 import '../../models/booking_models.dart';
@@ -286,11 +288,19 @@ class _CabBookingPageState extends State<CabBookingPage> {
     'vendorId': widget.quote.vendorId,
   };
 
-  /// Re-checks the session before anything is booked or charged. A lapsed
-  /// one parks what was typed; `AuthGate` then takes the traveller to sign
-  /// in and the honeymoon screen offers the booking back afterwards.
+  /// Re-checks the session before anything is booked or charged. A guest (or
+  /// a lapsed session) is asked to sign in on top of this form and the
+  /// booking continues straight after. If they back out, what was typed is
+  /// parked so the honeymoon screen can offer the booking back.
   Future<bool> _ensureSession() async {
-    if (await AuthSession.instance.refresh()) return true;
+    if (await requireAuthentication(
+      context,
+      reason: 'Sign in to book this cab.',
+    )) {
+      // Signed in just now: pick up the account id for the booking.
+      if (_userId == null) await _prefill();
+      return true;
+    }
     await CabDraftStore.save(
       CabBookingDraft(
         query: widget.query,
@@ -590,7 +600,31 @@ class _CabBookingPageState extends State<CabBookingPage> {
                 Expanded(
                   child: Padding(
                     padding: const EdgeInsets.only(top: AppSpacing.sm),
-                    child: Text(kCabConsentText, style: AppText.bodySm),
+                    // child: Text(kCabConsentText, style: AppText.bodySm),
+                    // "Terms & Conditions" is a link on the website.
+                    child: Text.rich(
+                      TextSpan(
+                        style: AppText.bodySm,
+                        children: [
+                          TextSpan(text: kCabConsentText.split('Terms & Conditions').first),
+                          WidgetSpan(
+                            alignment: PlaceholderAlignment.baseline,
+                            baseline: TextBaseline.alphabetic,
+                            child: GestureDetector(
+                              onTap: () => InfoPage.terms.open(context),
+                              child: Text(
+                                'Terms & Conditions',
+                                style: AppText.bodySm.copyWith(
+                                  color: AppColors.primary,
+                                  decoration: TextDecoration.underline,
+                                ),
+                              ),
+                            ),
+                          ),
+                          TextSpan(text: kCabConsentText.split('Terms & Conditions').last),
+                        ],
+                      ),
+                    ),
                   ),
                 ),
               ],

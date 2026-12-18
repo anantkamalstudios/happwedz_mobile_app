@@ -308,7 +308,8 @@ class _ShaadiAiScreenState extends State<ShaadiAiScreen> {
     if (type == ShaadiFeatureType.personalityQuiz &&
         result is PersonalityQuizResult) {
       await ShaadiAiStorage.savePersonalityProfile(result);
-      if (mounted) setState(() => _recommendationsLens = result.recommendationsLens);
+      if (!mounted) return;
+      setState(() => _recommendationsLens = result.recommendationsLens);
     }
 
     setState(() {
@@ -365,6 +366,7 @@ class _ShaadiAiScreenState extends State<ShaadiAiScreen> {
 
   Future<void> _handleDeleteChat(String id) async {
     await ShaadiAiStorage.deleteChat(id);
+    if (!mounted) return;
     if (_activeChatId == id) {
       setState(() {
         _messages = [_initialMessage()];

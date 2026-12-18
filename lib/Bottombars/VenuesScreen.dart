@@ -1,8 +1,13 @@
+// AUDIT NOTE (2026-09-28): no longer reachable. The Venues tab now shows
+// `VendorServicesScreen(vendorType: 'Venues', embedded: true)` from
+// lib/vendor/vendordetailsscreen.dart, which follows the website's listing.
+// Kept (not deleted) per the project's dead-code rule.
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:happy_wedz/core/config/api_config.dart';
 import 'package:happy_wedz/core/services/vendor_visibility.dart';
 import '../core/core.dart';
+import '../main.dart' show requireAuthentication;
 import '../vendor/vendordetailsscreen.dart';
 import 'dart:convert';
 
@@ -1098,6 +1103,7 @@ class _VenuesScreenState extends State<VenuesScreen> {
   // ----------------- Local storage -----------------
   Future<void> _loadCurrentUser() async {
     final prefs = await SharedPreferences.getInstance();
+    if (!mounted) return;
     setState(() {
       currentUserId = prefs.getInt('user_id')?.toString();
     });
@@ -1402,10 +1408,15 @@ class _VenuesScreenState extends State<VenuesScreen> {
 
 
   Future<void> _toggleFavourite(Venue v) async {
-    if (currentUserId == null) {
-      AppSnackbar.info(context, 'Please sign in to manage your wishlist.');
-      return;
-    }
+    // Wishlist is per account: a guest signs in first, then the heart toggles.
+    final signedIn = await requireAuthentication(
+      context,
+      reason: 'Sign in to save venues to your wishlist.',
+    );
+    if (!signedIn || !mounted) return;
+    // This tab loaded while the user was a guest — pick up the new account.
+    if (currentUserId == null) await _loadCurrentUser();
+    if (currentUserId == null || !mounted) return;
 
     final idStr = v.id.toString();
     setState(() {
@@ -1434,7 +1445,7 @@ class _VenuesScreenState extends State<VenuesScreen> {
       if (res.statusCode == 200) {
         final m = jsonDecode(res.body);
         final msg = m['message'] ?? 'Wishlist updated';
-        AppSnackbar.success(context, msg.toString());
+        if (mounted) AppSnackbar.success(context, msg.toString());
       }
     } catch (e) {
       debugPrint('Wishlist API error: $e');
@@ -2100,30 +2111,58 @@ class _VenuesScreenState extends State<VenuesScreen> {
   }
 
   Widget _buildGrid() {
-    return GridView.builder(
-      controller: _scrollController,
-      padding: const EdgeInsets.fromLTRB(
-        AppSpacing.md,
-        AppSpacing.md,
-        AppSpacing.md,
-        AppSpacing.xxxl,
-      ),
-      physics: const AlwaysScrollableScrollPhysics(),
-      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-        crossAxisCount: 2,
-        crossAxisSpacing: AppSpacing.md,
-        mainAxisSpacing: AppSpacing.md,
-        // Compact card (no action row) fits comfortably at this ratio.
-        childAspectRatio: 0.72,
-      ),
-      itemCount: venues.length + (isLoadingMore ? 2 : 0),
-      itemBuilder: (context, index) {
-        if (index >= venues.length) {
-          return const SkeletonBox(height: double.infinity, radius: AppRadii.lg);
-        }
-        return FadeSlideIn(
-          delay: AppMotion.staggerFor(index),
-          child: _buildVenueCard(context, venues[index], compact: true),
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final width = constraints.maxWidth;
+        // 2 columns on phones, more on tablets / wide screens.
+        final crossAxisCount = width >= 1000
+            ? 4
+            : width >= 640
+                ? 3
+                : 2;
+        final tileWidth =
+            (width - AppSpacing.md * (crossAxisCount + 1)) / crossAxisCount;
+        final imageHeight = (tileWidth * 0.72).clamp(100.0, 180.0);
+        // Text grows with the user's font scale, so the tile height must too.
+        final textScale =
+            MediaQuery.textScalerOf(context).scale(14) / 14;
+        // padding(24) + title + 2 price lines + 2 meta rows + gaps.
+        final detailsHeight = 24 + (20 + 34 + 18 + 18) * textScale + 16;
+        final tileHeight = imageHeight + detailsHeight;
+
+        return GridView.builder(
+          controller: _scrollController,
+          padding: const EdgeInsets.fromLTRB(
+            AppSpacing.md,
+            AppSpacing.md,
+            AppSpacing.md,
+            AppSpacing.xxxl,
+          ),
+          physics: const AlwaysScrollableScrollPhysics(),
+          gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+            crossAxisCount: crossAxisCount,
+            crossAxisSpacing: AppSpacing.md,
+            mainAxisSpacing: AppSpacing.md,
+            mainAxisExtent: tileHeight,
+          ),
+          itemCount: venues.length + (isLoadingMore ? crossAxisCount : 0),
+          itemBuilder: (context, index) {
+            if (index >= venues.length) {
+              return const SkeletonBox(
+                height: double.infinity,
+                radius: AppRadii.lg,
+              );
+            }
+            return FadeSlideIn(
+              delay: AppMotion.staggerFor(index),
+              child: _buildVenueCard(
+                context,
+                venues[index],
+                compact: true,
+                imageHeight: imageHeight,
+              ),
+            );
+          },
         );
       },
     );
@@ -2133,6 +2172,7 @@ class _VenuesScreenState extends State<VenuesScreen> {
     BuildContext context,
     Venue venue, {
     bool compact = false,
+    double? imageHeight,
   }) {
     void openDetails() => Navigator.push(
       context,
@@ -2160,7 +2200,7 @@ class _VenuesScreenState extends State<VenuesScreen> {
                 borderRadius: const BorderRadius.vertical(
                   top: Radius.circular(AppRadii.lg),
                 ),
-                child: _venueImage(venue, height: compact ? 118 : 168),
+                child: _venueImage(venue, height: imageHeight ?? (compact ? 118 : 168)),
               ),
               Positioned(
                 top: AppSpacing.sm,
@@ -2261,22 +2301,38 @@ class _VenuesScreenState extends State<VenuesScreen> {
                 if (venue.vegPrice.isNotEmpty ||
                     venue.nonVegPrice.isNotEmpty) ...[
                   const SizedBox(height: AppSpacing.xs),
-                  Wrap(
-                    spacing: AppSpacing.sm,
-                    runSpacing: AppSpacing.xxs,
-                    children: [
-                      if (venue.vegPrice.isNotEmpty)
-                        Text(
-                          'Veg: ${venue.vegPrice}',
-                          style: AppText.priceSm,
-                        ),
-                      if (venue.nonVegPrice.isNotEmpty)
-                        Text(
-                          'Non-veg: ${venue.nonVegPrice}',
-                          style: AppText.priceSm,
-                        ),
-                    ],
-                  ),
+                  if (compact) ...[
+                    if (venue.vegPrice.isNotEmpty)
+                      Text(
+                        'Veg: ${venue.vegPrice}',
+                        style: AppText.priceSm,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    if (venue.nonVegPrice.isNotEmpty)
+                      Text(
+                        'Non-veg: ${venue.nonVegPrice}',
+                        style: AppText.priceSm,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                  ] else
+                    Wrap(
+                      spacing: AppSpacing.sm,
+                      runSpacing: AppSpacing.xxs,
+                      children: [
+                        if (venue.vegPrice.isNotEmpty)
+                          Text(
+                            'Veg: ${venue.vegPrice}',
+                            style: AppText.priceSm,
+                          ),
+                        if (venue.nonVegPrice.isNotEmpty)
+                          Text(
+                            'Non-veg: ${venue.nonVegPrice}',
+                            style: AppText.priceSm,
+                          ),
+                      ],
+                    ),
                 ],
                 if (venue.area.trim().isNotEmpty) ...[
                   const SizedBox(height: AppSpacing.xs),

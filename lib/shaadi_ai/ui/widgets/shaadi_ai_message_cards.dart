@@ -135,6 +135,8 @@ class _StatusPill extends StatelessWidget {
       ),
       child: Text(
         label,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
         style: AppText.caption.copyWith(color: color, fontWeight: FontWeight.w600),
       ),
     );
@@ -272,20 +274,24 @@ class _VendorCard extends StatelessWidget {
               ),
               if (vendor.priceRange.isNotEmpty) ...[
                 AppSpacing.w8,
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: AppSpacing.sm,
-                    vertical: AppSpacing.xxs,
-                  ),
-                  decoration: BoxDecoration(
-                    color: AppColors.pinkSurface,
-                    borderRadius: AppRadii.rPill,
-                  ),
-                  child: Text(
-                    vendor.priceRange,
-                    style: AppText.caption.copyWith(
-                      color: AppColors.primaryDark,
-                      fontWeight: FontWeight.w600,
+                Flexible(
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: AppSpacing.sm,
+                      vertical: AppSpacing.xxs,
+                    ),
+                    decoration: BoxDecoration(
+                      color: AppColors.pinkSurface,
+                      borderRadius: AppRadii.rPill,
+                    ),
+                    child: Text(
+                      vendor.priceRange,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppText.caption.copyWith(
+                        color: AppColors.primaryDark,
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
                   ),
                 ),
@@ -408,7 +414,9 @@ class _OrderCard extends StatelessWidget {
                 ),
               ),
               AppSpacing.w8,
-              _StatusPill(label: status.label, color: status.color),
+              Flexible(
+                child: _StatusPill(label: status.label, color: status.color),
+              ),
             ],
           ),
           AppSpacing.h12,

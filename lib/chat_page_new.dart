@@ -1190,6 +1190,7 @@ class _ChatPageState extends State<ChatPage> {
     conversationId = await ChatService.createOrGetConversation(
       vendorId: widget.vendorId,
     );
+    if (!mounted) return;
 
     if (conversationId == null) {
       debugPrint("❌ No conversation ID!");
@@ -1199,8 +1200,14 @@ class _ChatPageState extends State<ChatPage> {
     debugPrint("✅ Conversation ID = $conversationId");
 
     await fetchMessages();
+    if (!mounted) return;
 
+    // The screen may have been popped while the awaits above were in
+    // flight — dispose() only cancels whatever `timer` held at that
+    // moment, so without this check a screen closed mid-setup would leak
+    // a timer that polls forever and calls setState on a disposed State.
     timer = Timer.periodic(const Duration(seconds: 2), (_) {
+      if (!mounted) return;
       fetchMessages();
     });
   }
@@ -1214,6 +1221,7 @@ class _ChatPageState extends State<ChatPage> {
     debugPrint("🔄 fetchMessages() conversationId=$conversationId");
 
     final result = await ChatService.fetchMessages(conversationId!);
+    if (!mounted) return;
 
     bool isFirstTimeChat = messages.isEmpty && result.isEmpty;
 
@@ -1227,6 +1235,7 @@ class _ChatPageState extends State<ChatPage> {
       debugPrint("✨ First-time chat detected");
 
       final complete = await isProfileComplete();
+      if (!mounted) return;
       if (!complete) {
         await showProfilePopup();
         return;
@@ -1376,15 +1385,30 @@ class _ChatPageState extends State<ChatPage> {
               itemCount: messages.length,
               itemBuilder: (context, i) {
                 final msg = messages[i];
-                final isMe = msg["senderId"] == widget.currentUid;
+                final isMe =
+                    int.tryParse(msg["senderId"].toString()) ==
+                        widget.currentUid;
 
-                final time = DateFormat("hh:mm a")
-                    .format(DateTime.parse(msg["createdAt"]));
+                final createdAt = msg["createdAt"];
+                String time = '';
+                if (createdAt != null) {
+                  try {
+                    time = DateFormat(
+                      "hh:mm a",
+                    ).format(DateTime.parse(createdAt.toString()));
+                  } catch (_) {
+                    time = '';
+                  }
+                }
 
                 return Align(
                   alignment:
                   isMe ? Alignment.centerRight : Alignment.centerLeft,
-                  child: Container(
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(
+                      maxWidth: MediaQuery.of(context).size.width * 0.75,
+                    ),
+                    child: Container(
                     padding: const EdgeInsets.all(12),
                     margin:
                     const EdgeInsets.symmetric(vertical: 6, horizontal: 12),
@@ -1396,7 +1420,7 @@ class _ChatPageState extends State<ChatPage> {
                       crossAxisAlignment: CrossAxisAlignment.end,
                       children: [
                         Text(
-                          msg["message"],
+                          msg["message"]?.toString() ?? '',
                           style: TextStyle(
                             color: isMe ? Colors.white : Colors.black,
                             fontSize: 15,
@@ -1412,6 +1436,7 @@ class _ChatPageState extends State<ChatPage> {
                           ),
                         ),
                       ],
+                    ),
                     ),
                   ),
                 );

@@ -322,7 +322,10 @@ class _HomeSlider extends StatelessWidget {
           subtitle: 'Real couples who found their perfect match through our platform',
         ),
         SizedBox(
-          height: 190,
+          // Was 190 — too tight for the card's image + 3 text lines + button
+          // once AppCard's padding is subtracted (overflowed by 11px at
+          // default text scale, more at larger accessibility scales).
+          height: 214,
           child: ListView.separated(
             scrollDirection: Axis.horizontal,
             padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),

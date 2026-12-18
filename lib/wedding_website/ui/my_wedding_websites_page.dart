@@ -9,6 +9,7 @@ library;
 
 import 'package:flutter/material.dart';
 import 'package:share_plus/share_plus.dart';
+import '../../core/services/share_helper.dart';
 
 import '../../core/core.dart';
 import '../data/wedding_website_api.dart';
@@ -162,7 +163,7 @@ class _MyWeddingWebsitesPageState extends State<MyWeddingWebsitesPage> {
 
   void _share(WeddingWebsiteSummary website) {
     final url = WeddingWebsiteApi.publicUrlFor(website.websiteUrl);
-    SharePlus.instance.share(ShareParams(text: 'Website link: $url'));
+    shareSafely(context, ShareParams(text: 'Website link: $url'));
   }
 
   Future<void> _delete(WeddingWebsiteSummary website) async {

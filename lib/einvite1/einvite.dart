@@ -4,6 +4,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 
 import '../core/core.dart';
+import '../main.dart' show requireAuthentication;
 import 'package:happy_wedz/core/config/api_config.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_colorpicker/flutter_colorpicker.dart';
@@ -12,12 +13,18 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
+import '../core/services/share_helper.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
 
 import 'dart:typed_data';
+
+import 'data/einvite_design.dart';
+import 'ui/einvite_editor_screen.dart';
+import 'ui/einvite_my_cards_screen.dart';
+import 'ui/einvite_page_view.dart';
 
 
 
@@ -785,6 +792,15 @@ class EInvitationScreen extends StatelessWidget {
           'Create Your E-Invitation',
           style: TextStyle(fontWeight: FontWeight.w700),
         ),
+        actions: [
+          // The website's "My Cards" (`/einvites/my-cards`): invitations the
+          // customer has saved to their account.
+          IconButton(
+            tooltip: 'Your cards',
+            icon: const Icon(Icons.collections_bookmark_outlined),
+            onPressed: () => openMyEinviteCards(context),
+          ),
+        ],
       ),
 
       body: Padding(
@@ -854,20 +870,20 @@ final List<Map<String, String>> weddingWebsiteTemplates = [
     "title": "Royal Theme",
     "subtitle": "Elegant gold and white wedding theme.",
     "image": "assets/index1.png",
-      "url": "${ApiConfig.baseUrl}/wedding-form/royal",
+      "url": "${ApiConfig.webAppBaseUrl}/wedding-form/royal",
   },
   {
     "title": "Floral Theme",
     "subtitle": "Soft romantic floral design.",
     "image": "assets/floral2.png",
-  "url": "${ApiConfig.baseUrl}/wedding-form/floral",
+  "url": "${ApiConfig.webAppBaseUrl}/wedding-form/floral",
 
   },
   {
     "title": "Modern Theme",
     "subtitle": "Modern and sleek design.",
     "image": "assets/mordern3.png",
-  "url": "${ApiConfig.baseUrl}/wedding-form/modern",
+  "url": "${ApiConfig.webAppBaseUrl}/wedding-form/modern",
 
   },
 ];
@@ -978,6 +994,10 @@ class EInviteCard {
   final String backgroundUrl;
   final List<EInviteEditableField> editableFields;
 
+  /// The template exactly as the API sent it, so the grid can draw the real
+  /// design — every live template has `thumbnailUrl: null`.
+  final Map<String, dynamic> raw;
+
   EInviteCard({
     required this.id,
     required this.name,
@@ -985,6 +1005,7 @@ class EInviteCard {
     required this.thumbnailUrl,
     required this.backgroundUrl,
     required this.editableFields,
+    this.raw = const {},
   });
 
   factory EInviteCard.fromJson(Map<String, dynamic> json) {
@@ -1027,10 +1048,19 @@ final einviteProvider = FutureProvider<List<EInviteCard>>((ref) async {
     String bg = item['backgroundUrl'] ?? "";
 
     // Parse editable fields
-    final List<EInviteEditableField> fields =
-    (item['editableFields'] as List)
-        .map((f) => EInviteEditableField.fromJson(f))
-        .toList();
+    // final List<EInviteEditableField> fields =
+    // (item['editableFields'] as List)
+    //     .map((f) => EInviteEditableField.fromJson(f))
+    //     .toList();
+    // Only the older on-device editor reads these. A single malformed legacy
+    // field used to throw here and blank the whole template list; the
+    // current editor builds its pages from `raw` instead.
+    List<EInviteEditableField> fields = const [];
+    try {
+      fields = (item['editableFields'] as List)
+          .map((f) => EInviteEditableField.fromJson(f))
+          .toList();
+    } catch (_) {}
 
     return EInviteCard(
       id: item['id'] ?? "",
@@ -1039,6 +1069,7 @@ final einviteProvider = FutureProvider<List<EInviteCard>>((ref) async {
       thumbnailUrl: thumb,
       backgroundUrl: bg,
       editableFields: fields,
+      raw: Map<String, dynamic>.from(item as Map),
     );
   }).toList();
 
@@ -1046,10 +1077,23 @@ final einviteProvider = FutureProvider<List<EInviteCard>>((ref) async {
 });
 
 
-final List<Map<String, String>> invitationTypes = [
+/// The three sections, keyed by the `cardType` the API actually serves.
+///
+/// AUDIT FIX: the video tile asked for `video_invitation`, but the backend's
+/// value is plain `video` — verified against
+/// `GET /einvites/cards?limit=200`, which returns exactly two types:
+/// `wedding_einvite` (3 cards) and `video` (1 card). The filter in
+/// [TemplateListByTypeScreen] therefore matched nothing and the section
+/// rendered "Coming Soon!", hiding a real, fully-formed video card. The
+/// renderer never had this problem — `einvite_design.dart` reads
+/// `card['cardType'] == 'video'` correctly — so only the tile was wrong.
+///
+/// `save_the_date` is left as-is: the backend genuinely has no cards of that
+/// type yet, so its empty state is accurate rather than a bug.
+const List<Map<String, String>> invitationTypes = [
   {"title": "Wedding E-Invitations", "type": "wedding_einvite", "image": "assets/invite1.jpg"},
   {"title": "Save The Date", "type": "save_the_date", "image": "assets/std3.jpg"},
-  {"title": "Video Invitations", "type": "video_invitation", "image": "assets/commingsoon2.jpg"},
+  {"title": "Video Invitations", "type": "video", "image": "assets/commingsoon2.jpg"},
 ];
 class CategoryCard extends StatelessWidget {
   final Map<String, String> item;
@@ -1127,29 +1171,46 @@ class TemplateListByTypeScreen extends ConsumerWidget {
       appBar: AppBar(
         title: Text(title),
         actions: [
+          // IconButton(
+          //   icon: Icon(Icons.drafts_outlined),
+          //   onPressed: () {
+          //     Navigator.push(
+          //       context,
+          //       MaterialPageRoute(builder: (_) => DraftListScreen()),
+          //     );
+          //   },
+          // ),
+          // Cards now save to the customer's account; older phone-only
+          // drafts are still reachable from inside "Your cards".
           IconButton(
-            icon: Icon(Icons.drafts_outlined),
-            onPressed: () {
-              Navigator.push(
-                context,
-                MaterialPageRoute(builder: (_) => DraftListScreen()),
-              );
-            },
+            tooltip: 'Your cards',
+            icon: const Icon(Icons.collections_bookmark_outlined),
+            onPressed: () => openMyEinviteCards(context),
           ),
         ],
       ),
       body: asyncCards.when(
         loading: () => const AppLoader(),
-        error: (e, _) => Center(child: Text("Error: $e")),
+        // AUDIT FIX: a failed fetch used to dump the raw exception on screen.
+        error: (e, _) => ErrorState(
+          error: e,
+          onRetry: () => ref.invalidate(einviteProvider),
+        ),
         data: (cards) {
           final filtered = cards.where((c) => c.cardType == cardType).toList();
 
           if (filtered.isEmpty) {
-            return const Center(
-              child: Text(
-                "Coming Soon!",
-                style: TextStyle(fontSize: 24, fontWeight: FontWeight.bold),
-              ),
+            // AUDIT FIX: this said "Coming Soon!" for every empty result,
+            // which was wrong in two different ways — it claimed a feature
+            // was unbuilt when the real cause was a filter typo (the video
+            // section), and it would say the same thing if the catalogue
+            // simply had nothing published yet. It now describes what is
+            // actually true: there are no designs in this section right now.
+            return EmptyState(
+              title: 'No designs yet',
+              message:
+                  'New $title designs are added regularly — check back soon.',
+              icon: Icons.auto_awesome_outlined,
             );
           }
 
@@ -1183,13 +1244,24 @@ class EInviteTemplateCard extends StatelessWidget {
   Widget build(BuildContext context) {
     return GestureDetector(
 
+        // onTap: () {
+        //   Navigator.push(
+        //     context,
+        //     MaterialPageRoute(
+        //       builder: (_) => EditorScreen(
+        //         card: item,
+        //       ),
+        //     ),
+        //   );
+        // },
+        // The old `EditorScreen` placed design-version-2 fields as pixels
+        // and saved only to this phone; the current editor matches the
+        // website and saves to the customer's account.
         onTap: () {
           Navigator.push(
             context,
             MaterialPageRoute(
-              builder: (_) => EditorScreen(
-                card: item,
-              ),
+              builder: (_) => EinviteEditorScreen(cardId: item.id),
             ),
           );
         },
@@ -1201,9 +1273,10 @@ class EInviteTemplateCard extends StatelessWidget {
         clipBehavior: Clip.antiAlias,
         child: Column(
           children: [
-            Expanded(
-              child: NetworkImageWidget(url: item.thumbnailUrl, fit: BoxFit.cover),
-            ),
+            // Expanded(
+            //   child: NetworkImageWidget(url: item.thumbnailUrl, fit: BoxFit.cover),
+            // ),
+            Expanded(child: _TemplatePreview(item: item)),
 
             Padding(
               padding: const EdgeInsets.all(8),
@@ -1217,6 +1290,31 @@ class EInviteTemplateCard extends StatelessWidget {
             )
           ],
         ),
+      ),
+    );
+  }
+}
+
+/// A template's own first page, drawn from its design — how the website
+/// shows templates. Uses the thumbnail instead when one exists.
+class _TemplatePreview extends StatelessWidget {
+  const _TemplatePreview({required this.item});
+
+  final EInviteCard item;
+
+  @override
+  Widget build(BuildContext context) {
+    if (item.thumbnailUrl.isNotEmpty) {
+      return NetworkImageWidget(url: item.thumbnailUrl, fit: BoxFit.cover);
+    }
+    final pages = getCardPages(item.raw);
+    if (pages.isEmpty) {
+      return const NetworkImageWidget(url: null);
+    }
+    return ColoredBox(
+      color: AppColors.blush,
+      child: Center(
+        child: IgnorePointer(child: EinvitePageView(page: pages.first)),
       ),
     );
   }
@@ -1933,7 +2031,7 @@ class _DraftListScreenState extends State<DraftListScreen> {
 
                       // AUDIT FIX (deprecation): `Share.shareXFiles` is
                       // deprecated in share_plus 12.
-                      SharePlus.instance.share(
+                      shareSafely(context,
                         ShareParams(
                           files: [XFile(file.path)],
                           text: "My Invitation Card",
@@ -2044,7 +2142,7 @@ class FinalPreviewScreen extends StatelessWidget {
                     _actionButton(Icons.share, "Share", () {
                       // AUDIT FIX (deprecation): `Share.shareXFiles` is
                       // deprecated in share_plus 12.
-                      SharePlus.instance.share(
+                      shareSafely(context,
                         ShareParams(
                           files: [
                             XFile.fromData(cardBytes, mimeType: "image/png"),
@@ -2119,4 +2217,19 @@ class WebViewScreen extends StatelessWidget {
       ),
     );
   }
+}
+
+
+/// "Your cards" lists invitations saved to the account, so a guest is asked
+/// to sign in first. Browsing and editing templates stays public.
+Future<void> openMyEinviteCards(BuildContext context) async {
+  final signedIn = await requireAuthentication(
+    context,
+    reason: 'Sign in to see the invitations you have saved.',
+  );
+  if (!signedIn || !context.mounted) return;
+  Navigator.push(
+    context,
+    MaterialPageRoute(builder: (_) => const EinviteMyCardsScreen()),
+  );
 }
