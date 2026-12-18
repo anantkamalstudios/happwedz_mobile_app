@@ -28,14 +28,6 @@ import 'app_version.dart';
 /// reporting a bogus version and users get locked out.
 const bool kMandatoryUpdateEnabled = true;
 
-/// Whether the blocking update wall may appear on iOS.
-///
-/// Kept false: App Review runs while the previous release is still the live
-/// App Store version, so a blocking popup there locks reviewers out (rejected
-/// under Guideline 2.1(a)). iOS users update through the App Store as usual;
-/// only Android enforces the wall.
-const bool kMandatoryUpdateOnIos = false;
-
 /// Storefront to query, as a two-letter country code.
 ///
 /// Play and the App Store can stage a release per country; this app's
@@ -48,7 +40,12 @@ const String kStoreCountry = 'in';
 /// Left null until the app is actually on the App Store: with it set, the
 /// store page opens directly by id; without it, the lookup falls back to the
 /// bundle identifier from the running binary.
-const String? kAppStoreId = null;
+// const String? kAppStoreId = null;
+// Live on the App Store (apps.apple.com/app/happy-wedz/id6756042192),
+// set 2026-12-14.
+// Kept nullable so [UpdateService.appStoreUrl] still handles "not set".
+// ignore: unnecessary_nullable_for_final_variable_declarations
+const String? kAppStoreId = '6756042192';
 
 class UpdateStatus {
   const UpdateStatus._({
@@ -101,18 +98,10 @@ class UpdateService {
   ///
   /// Never throws.
   Future<UpdateStatus> check({http.Client? client}) async {
-    // Debug builds never block: a local build is routinely older than the
-    // store release and must stay usable while developing.
-    if (!kMandatoryUpdateEnabled || kDebugMode) {
-      return const UpdateStatus.unknown();
-    }
+    if (!kMandatoryUpdateEnabled) return const UpdateStatus.unknown();
 
     // The store listing only exists for the two mobile platforms.
     if (!(Platform.isAndroid || Platform.isIOS)) {
-      return const UpdateStatus.unknown();
-    }
-
-    if (Platform.isIOS && !kMandatoryUpdateOnIos) {
       return const UpdateStatus.unknown();
     }
 
@@ -285,4 +274,12 @@ class UpdateService {
     return 'https://apps.apple.com/$kStoreCountry/search?term='
         '${Uri.encodeQueryComponent(bundleId)}';
   }
+
+  /// Store link to share with friends ("Share App"): the App Store listing
+  /// on iPhone/iPad, the Play listing everywhere else. [platform] is for
+  /// tests; it defaults to the platform the app is running on.
+  static String shareUrl(String appId, {TargetPlatform? platform}) =>
+      (platform ?? defaultTargetPlatform) == TargetPlatform.iOS
+          ? appStoreUrl(appId)
+          : playStoreUrl(appId);
 }

@@ -146,6 +146,18 @@ class _UploadSelfieTabState extends State<_UploadSelfieTab> {
               child: Center(
                 child: Padding(
                   padding: const EdgeInsets.all(24),
+                  // White text sat right where the gradient turns white, so
+                  // the second line could not be read (device test,
+                  // 2026-12-12). The block now has its own brand-pink panel.
+                  child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 20,
+                    vertical: 24,
+                  ),
+                  decoration: BoxDecoration(
+                    color: MpTheme.primaryColor.withValues(alpha: 0.92),
+                    borderRadius: BorderRadius.circular(20),
+                  ),
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
@@ -165,7 +177,8 @@ class _UploadSelfieTabState extends State<_UploadSelfieTab> {
                       const Text(
                         "We need to know which wedding gallery to search for you in.",
                         textAlign: TextAlign.center,
-                        style: TextStyle(color: Colors.white70),
+                        // style: TextStyle(color: Colors.white70),
+                        style: TextStyle(color: Colors.white),
                       ),
                       const SizedBox(height: 20),
                       ElevatedButton(
@@ -192,6 +205,7 @@ class _UploadSelfieTabState extends State<_UploadSelfieTab> {
                         ),
                       ),
                     ],
+                  ),
                   ),
                 ),
               ),

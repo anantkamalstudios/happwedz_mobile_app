@@ -123,11 +123,17 @@ class CabSearchQuery {
       'journeyType': journeyType.apiValue,
       'tripType': tripType,
       'passengers': pax,
-      'quoteFilter': <String, dynamic>{
-        'paxCount': pax,
-        if (journeyType == CabJourneyType.outstation)
-          'luggageCount': bags < 1 ? 1 : bags,
-      },
+      // CLIENT FIX (2026-12-11, "many cabs not visible"): handing the supplier
+      // paxCount/luggageCount made it drop every car that did not *exceed* the
+      // group, so 5 people got nothing even with a 5-seat minivan on offer.
+      // The web (CarRentalSearchForm.jsx) now sends no quoteFilter and filters
+      // on the results screen instead — see [cabFits].
+      // 'quoteFilter': <String, dynamic>{
+      //   'paxCount': pax,
+      //   if (journeyType == CabJourneyType.outstation)
+      //     'luggageCount': bags < 1 ? 1 : bags,
+      // },
+      'bags': bags < 0 ? 0 : bags,
     };
   }
 
@@ -191,6 +197,15 @@ String cabClassKey(CabQuote q) => '${q.vehicleType}|${q.category}|${q.label}';
 /// One quote's identity across a re-search (a parked booking is resumed by
 /// searching again and picking the same vehicle class from the same vendor).
 String cabQuoteIdentity(CabQuote q) => '${cabClassKey(q)}|${q.vendorId}';
+
+/// True when the option can carry the group searched for — the web's
+/// `cabFits` (cabApi.js). Unknown capacities (`seats <= 0`, `luggage < 0`)
+/// never hide a car.
+bool cabFits(CabQuote q, {required int passengers, required int bags}) {
+  if (q.seats > 0 && q.seats < (passengers < 1 ? 1 : passengers)) return false;
+  if (q.luggage >= 0 && q.luggage < (bags < 0 ? 0 : bags)) return false;
+  return true;
+}
 
 /// "One Way" / "Round Trip" from the API's tripType (`titleTrip`).
 String cabTripTitle(String tripType) =>
@@ -473,6 +488,8 @@ const _kCabMonths = [
 
 /// "09:00 AM".
 String formatCabTime(DateTime d) {
+  // UTC stamps from the server show in local time, as on the web.
+  d = d.toLocal();
   final h = d.hour % 12 == 0 ? 12 : d.hour % 12;
   final suffix = d.hour >= 12 ? 'PM' : 'AM';
   return '${h.toString().padLeft(2, '0')}:'
@@ -482,6 +499,7 @@ String formatCabTime(DateTime d) {
 /// The portal's field value: "Sat, 29 Aug'26, 09:00 AM" (`formatDateTime` in
 /// `CabDateTimeField.jsx`). With [withTime] false, the date part alone.
 String formatCabDateTime(DateTime d, {bool withTime = true}) {
+  d = d.toLocal();
   final stamp =
       '${_kCabDays[d.weekday - 1]}, ${d.day} ${_kCabMonths[d.month - 1]}'
       "'${(d.year % 100).toString().padLeft(2, '0')}";

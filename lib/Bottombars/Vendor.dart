@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show SystemUiOverlayStyle;
 import 'package:http/http.dart' as http;
 
 import 'package:happy_wedz/core/config/api_config.dart';
@@ -79,8 +80,23 @@ class _VendorCategoriesScreenState extends State<VendorCategoriesScreen> {
         const SizedBox(height: AppSpacing.lg),
         Text('Frequently Asked Questions', style: AppText.sectionTitle),
         const SizedBox(height: AppSpacing.md),
+        // if (_faqError)
+        //   Text("We couldn't load FAQ something went wrong.", style: AppText.bodySm)
+        // else
+        // 2026-12-17: clearer wording plus a Retry (pull-to-refresh also
+        // reloads the FAQs now).
         if (_faqError)
-          Text("We couldn't load FAQ something went wrong.", style: AppText.bodySm)
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  "We couldn't load the FAQs. Please try again.",
+                  style: AppText.bodySm,
+                ),
+              ),
+              TextButton(onPressed: _fetchFaqs, child: const Text('Retry')),
+            ],
+          )
         else
           for (var i = 0; i < _faqs.length; i++)
             Padding(
@@ -222,35 +238,125 @@ class _VendorCategoriesScreenState extends State<VendorCategoriesScreen> {
     // }
   }
 
+  // @override
+  // Widget build(BuildContext context) {
+  //   return Scaffold(
+  //     backgroundColor: AppColors.background,
+  //     body: Container(
+  //       decoration: const BoxDecoration(gradient: AppColors.headerGradient),
+  //       child: SafeArea(
+  //         bottom: false,
+  //         child: Column(
+  //           children: [
+  //             // ------------------ HEADER ------------------
+  //             // CLIENT FIX (2026-12-11, "no way back to Home"): opened from
+  //             // Home this screen had no back button and no bottom bar. It now
+  //             // gets a back button when pushed, and a Home button always.
+  //             // Padding(
+  //             //   padding: const EdgeInsets.symmetric(
+  //             //     horizontal: AppSpacing.lg,
+  //             //     vertical: AppSpacing.md,
+  //             //   ),
+  //             //   child: Text(
+  //             //     // 'Vendor Categories',
+  //             //     'Explore by Category', // website AllCategories heading
+  //             //     textAlign: TextAlign.center,
+  //             //     style: AppText.pageTitle.copyWith(
+  //             //       color: AppColors.textOnPrimary,
+  //             //     ),
+  //             //   ),
+  //             // ),
+  //             Padding(
+  //               padding: const EdgeInsets.symmetric(
+  //                 horizontal: AppSpacing.sm,
+  //                 vertical: AppSpacing.xs,
+  //               ),
+  //               child: Row(
+  //                 children: [
+  //                   if (ModalRoute.of(context)?.canPop ?? false)
+  //                     const AppBackButton(color: AppColors.textOnPrimary)
+  //                   else
+  //                     const SizedBox(width: 48),
+  //                   Expanded(
+  //                     child: Text(
+  //                       'Explore by Category', // website AllCategories heading
+  //                       textAlign: TextAlign.center,
+  //                       maxLines: 1,
+  //                       overflow: TextOverflow.ellipsis,
+  //                       style: AppText.pageTitle.copyWith(
+  //                         color: AppColors.textOnPrimary,
+  //                       ),
+  //                     ),
+  //                   ),
+  //                   const HomeIconButton(color: AppColors.textOnPrimary),
+  //                 ],
+  //               ),
+  //             ),
+
+  //             // ------------------ CATEGORY LIST ------------------
+  //             Expanded(child: _buildBody()),
+  //           ],
+  //         ),
+  //       ),
+  //     ),
+  //   );
+  // }
+
+  // Background stays the original pink→white page fade (as before); only
+  // the app bar row changed: toolbar height, centred title, and the Home
+  // icon removed on request. When pushed (opened from Home) the back button
+  // still returns there.
+  // (An interim version also made the page background plain — reverted, the
+  // request was for the app bar only.)
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: AppColors.background,
-      body: Container(
-        decoration: const BoxDecoration(gradient: AppColors.headerGradient),
-        child: SafeArea(
-          bottom: false,
-          child: Column(
-            children: [
-              // ------------------ HEADER ------------------
-              Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: AppSpacing.lg,
-                  vertical: AppSpacing.md,
-                ),
-                child: Text(
-                  // 'Vendor Categories',
-                  'Explore by Category', // website AllCategories heading
-                  textAlign: TextAlign.center,
-                  style: AppText.pageTitle.copyWith(
-                    color: AppColors.textOnPrimary,
+    final canPop = ModalRoute.of(context)?.canPop ?? false;
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: AppTheme.lightStatusBar,
+      child: Scaffold(
+        backgroundColor: AppColors.background,
+        body: Container(
+          decoration: const BoxDecoration(gradient: AppColors.headerGradient),
+          child: SafeArea(
+            bottom: false,
+            child: Column(
+              children: [
+                // ------------------ HEADER ------------------
+                SizedBox(
+                  height: kToolbarHeight,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: AppSpacing.sm,
+                    ),
+                    child: Row(
+                      children: [
+                        if (canPop)
+                          const AppBackButton(color: AppColors.textOnPrimary)
+                        else
+                          const SizedBox(width: 48),
+                        Expanded(
+                          child: Text(
+                            'Explore by Category', // website AllCategories heading
+                            textAlign: TextAlign.center,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: AppText.pageTitle.copyWith(
+                              color: AppColors.textOnPrimary,
+                            ),
+                          ),
+                        ),
+                        // const HomeIconButton(color: AppColors.textOnPrimary),
+                        const SizedBox(width: 48),
+                      ],
+                    ),
                   ),
                 ),
-              ),
 
-              // ------------------ CATEGORY LIST ------------------
-              Expanded(child: _buildBody()),
-            ],
+                // ------------------ CATEGORY LIST ------------------
+                const SizedBox(height: AppSpacing.sm),
+                Expanded(child: _buildBody()),
+              ],
+            ),
           ),
         ),
       ),
@@ -281,7 +387,9 @@ class _VendorCategoriesScreenState extends State<VendorCategoriesScreen> {
 
     return RefreshIndicator(
       color: AppColors.primary,
-      onRefresh: fetchCategories,
+      // onRefresh: fetchCategories,
+      // 2026-12-17: refresh the FAQs as well, not only the categories.
+      onRefresh: () => Future.wait([fetchCategories(), _fetchFaqs()]),
       child: ListView.separated(
         padding: const EdgeInsets.fromLTRB(
           AppSpacing.lg,

@@ -30,8 +30,12 @@ import '../../core/core.dart';
 import '../../main.dart' show requireAuthentication;
 import '../data/einvite_api.dart';
 import '../data/einvite_design.dart';
+import '../data/einvite_share_models.dart';
 import 'einvite_page_view.dart';
+import 'einvite_payment.dart';
 import 'einvite_share_sheet.dart';
+import 'share/einvite_share_screen.dart';
+import 'video/einvite_video_editor_screen.dart';
 
 class EinviteEditorScreen extends StatefulWidget {
   const EinviteEditorScreen({super.key, required this.cardId, this.api});
@@ -154,6 +158,22 @@ class _EinviteEditorScreenState extends State<EinviteEditorScreen> {
         );
       }
 
+      // Video designs have their own step-by-step editor (scenes, review,
+      // payment, render) — the web's EinviteEditorPage switches the same way.
+      if (isVideoCard(card)) {
+        if (!mounted) return;
+        Navigator.of(context).pushReplacement(
+          MaterialPageRoute(
+            builder: (_) => EinviteVideoEditorScreen(
+              cardId: widget.cardId,
+              initialCard: card,
+              api: widget.api,
+            ),
+          ),
+        );
+        return;
+      }
+
       final pages = getCardPages(card);
       if (pages.isEmpty) {
         throw EinviteApiException('This invitation has no pages.');
@@ -245,7 +265,8 @@ class _EinviteEditorScreenState extends State<EinviteEditorScreen> {
   }
 
   void _showPage(int index) {
-    FocusScope.of(context).unfocus();
+    // FocusScope.of(context).unfocus(); // left the field in the page's focus history, so it refocused (keyboard up) when the next picker/page closed
+    FocusManager.instance.primaryFocus?.unfocus();
     setState(() {
       _pageIndex = index;
       _focusedFieldId = null;
@@ -321,15 +342,27 @@ class _EinviteEditorScreenState extends State<EinviteEditorScreen> {
     if (!mounted || saved == null || saved['id'] == null) return;
 
     if (!_isUnlocked) {
-      _explainLocked();
-      return;
+      // _explainLocked();
+      // return;
+      // A locked design is paid for here now (the web's payForInvitation),
+      // rather than sending the customer to the website.
+      if (!await _unlock()) return;
+      if (!mounted) return;
     }
 
-    await showEinviteShareSheet(
+    // await showEinviteShareSheet(
+    //   context,
+    //   cardId: '${saved['id']}',
+    //   cardName: _cardName,
+    //   exportImages: () => _exportPages(all: true),
+    // );
+    // The web's "Save & share" opens the sharing hub (/einvites/share/:id):
+    // group links, personal guest links, WhatsApp queue and RSVPs.
+    await Navigator.push(
       context,
-      cardId: '${saved['id']}',
-      cardName: _cardName,
-      exportImages: () => _exportPages(all: true),
+      MaterialPageRoute(
+        builder: (_) => EinviteShareScreen(cardId: '${saved['id']}', api: widget.api),
+      ),
     );
   }
 
@@ -368,7 +401,7 @@ class _EinviteEditorScreenState extends State<EinviteEditorScreen> {
     try {
       final images = await _exportPages(all: all);
       if (images.isEmpty || !mounted) return;
-      await shareEinviteImages(context, images, _cardName);
+      await shareEinviteImages(images, _cardName);
     } catch (e) {
       debugPrint('[EinviteEditor] image export failed: $e');
       if (mounted) {
@@ -378,10 +411,55 @@ class _EinviteEditorScreenState extends State<EinviteEditorScreen> {
   }
 
   void _explainLocked() {
-    AppSnackbar.info(
+    // AppSnackbar.info(
+    //   context,
+    //   'This is a premium design. Unlock it on happywedz.com to share it.',
+    // );
+    _unlock();
+  }
+
+  bool _paying = false;
+
+  /// Pays for a locked design in the app — port of the web's
+  /// `payForInvitation` (checkout → Razorpay → verify). The order belongs to
+  /// the customer's own copy, so a design is saved first. True once paid.
+  Future<bool> _unlock() async {
+    if (_paying) return false;
+    final pricing = EinvitePricing.of(_card);
+    final confirmed = await ConfirmPopup.show(
       context,
-      'This is a premium design. Unlock it on happywedz.com to share it.',
+      title: 'Unlock this design',
+      message: 'This is a premium design. Pay '
+          '${einviteRupees(pricing.price)} once to share and download it.',
+      confirmLabel: 'Pay ${einviteRupees(pricing.price)}',
+      icon: Icons.lock_open_rounded,
     );
+    if (!confirmed || !mounted) return false;
+
+    final saved = (_dirty || _isTemplate) ? await _save() : _card;
+    if (!mounted || saved == null || saved['id'] == null) return false;
+
+    setState(() => _paying = true);
+    try {
+      final order = await payForInvitation(
+        context,
+        api: _api,
+        cardId: '${saved['id']}',
+      );
+      if (order == null || !mounted) return false;
+      setState(() => _card = {...?_card, 'isUnlocked': true});
+      final number = '${order['orderNumber'] ?? ''}';
+      AppSnackbar.success(
+        context,
+        'Payment successful${number.isEmpty ? '' : ' (order $number)'}.',
+      );
+      return true;
+    } on EinviteApiException catch (e) {
+      if (mounted) AppSnackbar.error(context, e.message);
+      return false;
+    } finally {
+      if (mounted) setState(() => _paying = false);
+    }
   }
 
   /// Renders pages to PNG at the 1000-px design width.
@@ -481,9 +559,13 @@ class _EinviteEditorScreenState extends State<EinviteEditorScreen> {
       child: Scaffold(
         backgroundColor: AppColors.background,
         appBar: AppBar(
-          backgroundColor: AppColors.surface,
+          // backgroundColor: AppColors.surface,
+          // Moments+ style pink bar.
+          backgroundColor: Colors.transparent,
+          flexibleSpace: const BrandAppBarBackground(),
+          foregroundColor: Colors.white,
           elevation: 0,
-          title: Text('Edit invitation', style: AppText.pageTitle),
+          title: Text('Edit invitation', style: AppText.pageTitle.copyWith(color: Colors.white)),
         ),
         body: _loading
             ? const AppLoader()
@@ -597,10 +679,32 @@ class _EinviteEditorScreenState extends State<EinviteEditorScreen> {
               color: AppColors.blush,
               borderRadius: AppRadii.rMd,
             ),
-            child: Text(
-              'This is a premium design. You can edit and save it here; '
-              'unlock it on happywedz.com to share it.',
-              style: AppText.caption,
+            // child: Text(
+            //   'This is a premium design. You can edit and save it here; '
+            //   'unlock it on happywedz.com to share it.',
+            //   style: AppText.caption,
+            // ),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    'This is a premium design. You can edit and save it '
+                    'freely; pay '
+                    '${einviteRupees(EinvitePricing.of(_card).price)} once '
+                    'to share and download it.',
+                    style: AppText.caption,
+                  ),
+                ),
+                const SizedBox(width: AppSpacing.sm),
+                PremiumButton(
+                  label: 'Unlock',
+                  size: PremiumButtonSize.small,
+                  expanded: false,
+                  isLoading: _paying,
+                  enabled: !_paying && !_saving,
+                  onPressed: _unlock,
+                ),
+              ],
             ),
           ),
         ],

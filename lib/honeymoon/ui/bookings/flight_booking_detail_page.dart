@@ -1212,18 +1212,40 @@ class FlightStatusPill extends StatelessWidget {
 
 /// "Book Return": the search form, filled in one-way from this booking's
 /// arrival airport back to its origin — `UpcomingBookings.jsx` `bookReturn`.
-void openFlightReturnSearch(
+// void openFlightReturnSearch(
+//   BuildContext context,
+//   HoneymoonApi api,
+//   TravelBooking booking,
+// ) {
+//   final from = asString(readKey(booking.raw, 'from_iata'));
+//   final to = asString(readKey(booking.raw, 'to_iata'));
+//   if (from.isEmpty || to.isEmpty) return;
+//   final query = FlightSearchQuery(
+//     tripType: FlightTripKind.oneWay,
+//     from: FlightLocation(code: to, name: to),
+//     to: FlightLocation(code: from, name: from),
+//   );
+//
+// 2026-12-17: the booking row only has IATA codes, and using the code as the
+// name made the form read "BOM · BOM". Each code is now looked up through the
+// airport search the form itself uses; if that fails it falls back as before.
+Future<void> openFlightReturnSearch(
   BuildContext context,
   HoneymoonApi api,
   TravelBooking booking,
-) {
+) async {
   final from = asString(readKey(booking.raw, 'from_iata'));
   final to = asString(readKey(booking.raw, 'to_iata'));
   if (from.isEmpty || to.isEmpty) return;
+  final places = await Future.wait([
+    _airportFor(api, to),
+    _airportFor(api, from),
+  ]);
+  if (!context.mounted) return;
   final query = FlightSearchQuery(
     tripType: FlightTripKind.oneWay,
-    from: FlightLocation(code: to, name: to),
-    to: FlightLocation(code: from, name: from),
+    from: places[0],
+    to: places[1],
   );
   Navigator.push(
     context,
@@ -1243,6 +1265,22 @@ void openFlightReturnSearch(
       style: PageTransitionStyle.slideRight,
     ),
   );
+}
+
+/// The airport for an IATA code, named as the search form names it; the
+/// bare code when the lookup fails or finds nothing.
+Future<FlightLocation> _airportFor(HoneymoonApi api, String code) async {
+  try {
+    final matches = await api
+        .searchFlightLocations(code)
+        .timeout(const Duration(seconds: 6));
+    for (final m in matches) {
+      if (m.code.toUpperCase() == code.toUpperCase()) return m;
+    }
+  } catch (e) {
+    debugPrint('Airport lookup for $code failed: $e');
+  }
+  return FlightLocation(code: code, name: code);
 }
 
 /// "View Summary" — the travellers on a booking with their PNRs, ticket

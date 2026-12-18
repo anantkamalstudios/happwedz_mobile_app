@@ -242,7 +242,8 @@ class _InsuranceBookingPageState extends State<InsuranceBookingPage> {
     final bookingId = _bookingId;
     if (bookingId == null || _submitting) return;
 
-    FocusScope.of(context).unfocus();
+    // FocusScope.of(context).unfocus(); // left the field in the page's focus history, so it refocused (keyboard up) when the next picker/page closed
+    FocusManager.instance.primaryFocus?.unfocus();
     if (!_validate()) {
       AppSnackbar.error(context, 'Please complete the highlighted details.');
       return;
@@ -422,14 +423,16 @@ class _InsuranceBookingPageState extends State<InsuranceBookingPage> {
           children: [
             Text(
               'Traveller details',
-              style: AppText.cardTitle,
+              // style: AppText.cardTitle, // white on the pink app bar
+              style: AppText.cardTitle.copyWith(color: Colors.white),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
             ),
             Text(
               '${widget.regionLabel} · '
               '${formatTripDate(widget.start)} – ${formatTripDate(widget.end)}',
-              style: AppText.caption,
+              // style: AppText.caption, // white on the pink app bar
+              style: AppText.caption.copyWith(color: Colors.white70),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
             ),

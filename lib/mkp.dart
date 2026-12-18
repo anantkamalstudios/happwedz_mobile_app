@@ -14,7 +14,8 @@ class LancomeMakeupTryOnScreen13 extends StatefulWidget {
 }
 
 class _LancomeMakeupTryOnScreen13State extends State<LancomeMakeupTryOnScreen13> {
-  final String baseUrl = '${ApiConfig.baseUrl}/ai/api';
+  // final String baseUrl = '${ApiConfig.baseUrl}/ai/api';  // api.* host answers 404
+  final String baseUrl = ApiConfig.makeupAiBaseUrl;
   final ImagePicker _picker = ImagePicker();
   double beforeAfterValue = 0.5;
   File? _selectedImage;

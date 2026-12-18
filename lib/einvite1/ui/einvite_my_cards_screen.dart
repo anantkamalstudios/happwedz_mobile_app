@@ -21,7 +21,10 @@ import '../data/einvite_design.dart';
 import '../einvite.dart' show DraftListScreen;
 import 'einvite_editor_screen.dart';
 import 'einvite_page_view.dart';
-import 'einvite_share_sheet.dart';
+// import 'einvite_share_sheet.dart';
+import '../data/einvite_share_models.dart';
+import 'share/einvite_share_screen.dart';
+import 'video/einvite_video_editor_screen.dart';
 
 enum _Filter { all, published, drafts }
 
@@ -105,14 +108,40 @@ class _EinviteMyCardsScreenState extends State<EinviteMyCardsScreen> {
     if (mounted) _load();
   }
 
+  /// A paid video design the couple hasn't paid for yet.
+  static bool awaitingPayment(Map<String, dynamic> card) =>
+      isVideoCard(card) && card['isUnlocked'] == false;
+
+  Future<void> _share(Map<String, dynamic> card) async {
+    final id = '${card['id']}';
+    await Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => awaitingPayment(card)
+            ? EinviteVideoEditorScreen(
+                cardId: id,
+                initialCard: card,
+                api: widget.api,
+                startAtReview: true,
+              )
+            : EinviteShareScreen(cardId: id, api: widget.api),
+      ),
+    );
+    if (mounted) _load();
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: AppColors.background,
       appBar: AppBar(
-        backgroundColor: AppColors.surface,
+        // backgroundColor: AppColors.surface,
+        // Moments+ style pink bar.
+        backgroundColor: Colors.transparent,
+        flexibleSpace: const BrandAppBarBackground(),
+        foregroundColor: Colors.white,
         elevation: 0,
-        title: Text('Your cards', style: AppText.pageTitle),
+        title: Text('Your cards', style: AppText.pageTitle.copyWith(color: Colors.white)),
       ),
       body: RefreshIndicator(
         onRefresh: _load,
@@ -222,11 +251,14 @@ class _EinviteMyCardsScreenState extends State<EinviteMyCardsScreen> {
                 (context, index) => _CardTile(
                   card: visible[index],
                   onOpen: () => _open(visible[index]),
-                  onShare: () => showEinviteShareSheet(
-                    context,
-                    cardId: '${visible[index]['id']}',
-                    cardName: '${visible[index]['name'] ?? ''}',
-                  ),
+                  // onShare: () => showEinviteShareSheet(
+                  //   context,
+                  //   cardId: '${visible[index]['id']}',
+                  //   cardName: '${visible[index]['name'] ?? ''}',
+                  // ),
+                  // The web's "Share & RSVP" (/einvites/share/:id), or
+                  // "Complete payment" for a paid video not yet paid for.
+                  onShare: () => _share(visible[index]),
                 ),
                 childCount: visible.length,
               ),
@@ -283,6 +315,7 @@ class _CardTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final pages = getCardPages(card);
     final published = card['isActive'] == true;
+    final awaitingPayment = _EinviteMyCardsScreenState.awaitingPayment(card);
     final name = card['name'] is String && (card['name'] as String).isNotEmpty
         ? card['name'] as String
         : 'Untitled card';
@@ -315,21 +348,35 @@ class _CardTile extends StatelessWidget {
                       style: AppText.labelSm,
                     ),
                     Text(
-                      published ? 'Published' : 'Draft',
+                      // published ? 'Published' : 'Draft',
+                      awaitingPayment
+                          ? 'Payment pending'
+                          : published
+                              ? 'Published'
+                              : 'Draft',
                       style: AppText.caption.copyWith(
-                        color: published
-                            ? AppColors.successDark
-                            : AppColors.textSecondary,
+                        color: awaitingPayment
+                            ? AppColors.warning
+                            : published
+                                ? AppColors.successDark
+                                : AppColors.textSecondary,
                       ),
                     ),
                   ],
                 ),
               ),
               IconButton(
-                tooltip: 'Share',
+                // tooltip: 'Share',
+                tooltip: awaitingPayment ? 'Complete payment' : 'Share & RSVP',
                 visualDensity: VisualDensity.compact,
                 onPressed: onShare,
-                icon: const Icon(Icons.ios_share_rounded, size: 20),
+                // icon: const Icon(Icons.ios_share_rounded, size: 20),
+                icon: Icon(
+                  awaitingPayment
+                      ? Icons.payment_rounded
+                      : Icons.ios_share_rounded,
+                  size: 20,
+                ),
               ),
             ],
           ),

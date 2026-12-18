@@ -21,6 +21,10 @@ Branch: `prathamesh-ios-app` (iOS), Android CI wali branch: `recovered-local-cod
 
 Merge ke baad `ios/` mein sirf wahi diff hona chahiye jo is file mein likha hai.
 
+**Exception:** Android branch ne `ios/Runner/Info.plist` mein 2 cheezein badli thi (push notifications release):
+`UIBackgroundModes -> remote-notification` aur `NSPhotoLibraryAddUsageDescription` ka naya text. Ye dono
+Info.plist mein merge kar di gayi hain, baaki sab iOS ka hi hai.
+
 ## 2. App identity
 
 | Item | Value |
@@ -103,6 +107,11 @@ Jab tak ye nahi hota, app crash nahi hogi - `push_service.dart` mein APNs token 
 
 ## 7. Podfile (`ios/Podfile`)
 
+- `$FirebaseSDKVersion = '12.19.0'` (Podfile ke top par) - **zaroori, hatana mat.**
+  `firebase_core 4.15.2` Firebase iOS SDK 12.19.3 maangta hai, lekin CocoaPods trunk par `FirebaseAnalytics`
+  sirf 12.19.0 tak hai (Firebase ne Oct 2026 ke baad CocoaPods par naye versions publish karna band kar diya).
+  Bina is pin ke `pod install` fail hota hai: `None of your spec sources contain a spec satisfying the dependency: FirebaseAnalytics (= 12.19.3)`.
+  Sabhi FlutterFire plugins (`firebase_*`, `cloud_firestore`) ye global variable padhte hain. pubspec Android ke saath same rehta hai.
 - `platform :ios, '15.0'`
 - `use_frameworks!`
 - `post_install` mein saare pods ke liye `IPHONEOS_DEPLOYMENT_TARGET = '15.0'` force kiya hai
@@ -149,6 +158,11 @@ Ye sab Android branch ke `pubspec.yaml` mein bhi hain, to pubspec origin ka lena
 | `package_info_plus`, `permission_handler`, `connectivity_plus` | Podfile macros (upar note) |
 | `media_store_plus`, `google_api_availability` | Android-only, iOS par no-op |
 
+**`pubspec.lock` note:** iss Mac ka Flutter SDK (3.44.0) Android PC se purana hai, isliye `flutter pub get` ne
+SDK-pinned packages (`meta`, `test_api`, `material_color_utilities`, `characters` wagairah) ko thoda purane
+version par resolve kiya. Plugin versions (firebase_*, razorpay, geolocator, etc.) origin ke saath same hain.
+Agar Flutter SDK upgrade karo to `flutter pub get` dobara chalana.
+
 ## 10. Merge ke baad build checklist
 
 ```bash
@@ -157,7 +171,10 @@ flutter pub get
 cd ios && pod install --repo-update && cd ..
 flutter build ios --no-codesign     # ya Xcode se Runner run karo
 ```
-Agar `pod install` mein conflict aaye: `ios/Podfile.lock` aur `ios/Pods` delete karke dubara `pod install`.
+Agar `pod install` mein version conflict aaye (jaise `Firebase/Firestore (= 12.4.0)` vs `12.19.0`):
+`ios/Podfile.lock` delete karke `pod install --repo-update` chalao (Pods/ git mein nahi hai, lock file regenerate hoti hai).
+Network par kabhi kabhi `CDN: ... HTTP2 framing layer` error aata hai - bas `pod install` dobara chalao.
+Jab pubspec ke Firebase plugins badlein to yahi process dohrana pad sakta hai.
 
 Jaanchne wali baatein:
 - `git diff origin/recovered-local-code -- ios` sirf is file mein likhe changes dikhaye

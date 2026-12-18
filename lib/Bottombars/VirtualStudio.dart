@@ -245,7 +245,8 @@ class MakeupTryOnScreen extends StatefulWidget {
 }
 
 class _MakeupTryOnScreenState extends State<MakeupTryOnScreen> {
-  final String baseUrl = '${ApiConfig.baseUrl}/ai/api';
+  // final String baseUrl = '${ApiConfig.baseUrl}/ai/api';  // api.* host answers 404
+  final String baseUrl = ApiConfig.makeupAiBaseUrl;
   final ImagePicker _picker = ImagePicker();
 
   File? _selectedImage;
@@ -289,6 +290,9 @@ class _MakeupTryOnScreenState extends State<MakeupTryOnScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
+        // Moments+ style pink bar (theme default was a white bar).
+        backgroundColor: Colors.transparent,
+        flexibleSpace: const BrandAppBarBackground(),
         title: Text('Virtual Makeup Try-On', style: TextStyle(fontWeight: FontWeight.bold)),
         centerTitle: true,
       ),
@@ -1084,7 +1088,8 @@ class _MakeupTryOnScreenState extends State<MakeupTryOnScreen> {
           final jsonResponse = jsonDecode(response.body);
           debugPrint('Makeup JSON Response: $jsonResponse');
           String imageUrl =
-              '${ApiConfig.baseUrl}/ai/api/images/${jsonResponse['processed_image_id']}';
+              // '${ApiConfig.baseUrl}/ai/api/images/${jsonResponse['processed_image_id']}';  // api.* host answers 404
+              '${ApiConfig.makeupAiBaseUrl}/images/${jsonResponse['processed_image_id']}';
 
           final imageResponse = await http.get(Uri.parse(imageUrl));
 
@@ -1343,7 +1348,8 @@ class LancomeMakeupTryOnScreen extends StatefulWidget {
 
 class _LancomeMakeupTryOnScreenState extends State<LancomeMakeupTryOnScreen>
     with TickerProviderStateMixin {
-  final String baseUrl = '${ApiConfig.baseUrl}/ai/api';
+  // final String baseUrl = '${ApiConfig.baseUrl}/ai/api';  // api.* host answers 404
+  final String baseUrl = ApiConfig.makeupAiBaseUrl;
   final ImagePicker _picker = ImagePicker();
 
   File? _selectedImage;
@@ -2464,7 +2470,8 @@ class _LancomeMakeupTryOnScreenState extends State<LancomeMakeupTryOnScreen>
         final contentType = response.headers['content-type'];
         if (contentType != null && contentType.contains('application/json')) {
           final jsonResponse = jsonDecode(response.body);
-          String imageUrl = '${ApiConfig.baseUrl}/ai/api/images/${jsonResponse['processed_image_id']}';
+          // String imageUrl = '${ApiConfig.baseUrl}/ai/api/images/${jsonResponse['processed_image_id']}';  // api.* host answers 404
+          String imageUrl = '${ApiConfig.makeupAiBaseUrl}/images/${jsonResponse['processed_image_id']}';
 
           final imageResponse = await http.get(Uri.parse(imageUrl));
 

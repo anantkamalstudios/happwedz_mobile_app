@@ -6,7 +6,6 @@ library;
 
 import 'package:flutter/material.dart';
 import 'package:share_plus/share_plus.dart';
-import '../../core/services/share_helper.dart';
 
 import '../../core/core.dart';
 import '../data/wedding_website_api.dart';
@@ -69,7 +68,7 @@ class _WeddingPublicViewPageState extends State<WeddingPublicViewPage> {
       floatingActionButton: (_data != null)
           ? FloatingActionButton(
               backgroundColor: AppColors.primary,
-              onPressed: () => shareSafely(context,
+              onPressed: () => SharePlus.instance.share(
                 ShareParams(
                   text: 'Join us in celebrating our special day! '
                       '${WeddingWebsiteApi.publicUrlFor(widget.websiteUrl)}',

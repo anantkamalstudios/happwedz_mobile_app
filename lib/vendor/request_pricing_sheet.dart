@@ -18,6 +18,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../chat_page_new.dart' show ChatService;
 import '../core/core.dart';
+import '../notifications/push_service.dart';
 
 /// Opens the sheet for [vendorId]/[vendorName]. [availableSlots] should be
 /// the vendor's `attributes.available_slots` dates, already parsed — pass an
@@ -237,6 +238,8 @@ class _RequestPricingFormState extends State<_RequestPricingForm> {
         message:
             'Your request has been sent. ${widget.vendorName} will contact you soon.',
       );
+      // After the first enquiry: ask for notifications so the reply arrives.
+      PushService.instance.askPermission();
     } catch (e) {
       debugPrint('[PRICING] submit failed: $e');
       if (!mounted) return;

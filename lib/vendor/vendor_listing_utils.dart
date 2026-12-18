@@ -17,6 +17,7 @@ import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../core/config/api_config.dart';
+import 'vendor_row.dart' show vendorPhoneOf;
 
 // ---------------------------------------------------------------------------
 // JS-truthiness helpers
@@ -43,7 +44,8 @@ Map _map(Object? v) => v is Map ? v : const {};
 /// JS template-literal string for a value (`${x}`).
 String _js(Object? v) {
   if (v == null) return 'null';
-  if (v is double && v == v.roundToDouble() && v.isFinite) return v.toInt().toString();
+  if (v is double && v == v.roundToDouble() && v.isFinite)
+    return v.toInt().toString();
   if (v is List) return v.map((e) => e == null ? '' : _js(e)).join(',');
   return v.toString();
 }
@@ -101,7 +103,8 @@ class VendorCardPrice {
   List<VendorPriceLine> get lines {
     if (vegPrice != null || nonVegPrice != null) {
       return [
-        if (vegPrice != null && _strip(vegPrice!).isNotEmpty) VendorPriceLine('Veg', _strip(vegPrice!)),
+        if (vegPrice != null && _strip(vegPrice!).isNotEmpty)
+          VendorPriceLine('Veg', _strip(vegPrice!)),
         if (nonVegPrice != null && _strip(nonVegPrice!).isNotEmpty)
           VendorPriceLine('Non-Veg', _strip(nonVegPrice!)),
       ];
@@ -172,7 +175,14 @@ VendorCardPrice vendorCardPrice(Map service) {
   ]);
   return VendorCardPrice(
     isVenue: false,
-    startingPrice: s(_firstTruthy([photoPackage, photoVideoPackage, a['PriceRange'], a['price']])),
+    startingPrice: s(
+      _firstTruthy([
+        photoPackage,
+        photoVideoPackage,
+        a['PriceRange'],
+        a['price'],
+      ]),
+    ),
   );
 }
 
@@ -227,9 +237,15 @@ class VendorCardFields {
     final a = _map(service['attributes']);
     final vendor = _map(service['vendor']);
 
-    final media = service['media'] is List ? service['media'] as List : const [];
+    final media = service['media'] is List
+        ? service['media'] as List
+        : const [];
     final portfolio = a['Portfolio'] is String
-        ? (a['Portfolio'] as String).split('|').map((u) => u.trim()).where((u) => u.isNotEmpty).toList()
+        ? (a['Portfolio'] as String)
+              .split('|')
+              .map((u) => u.trim())
+              .where((u) => u.isNotEmpty)
+              .toList()
         : const <String>[];
     String? normalize(Object? u) {
       final raw = u is Map ? (u['url'] ?? u['path']) : u;
@@ -239,19 +255,32 @@ class VendorCardFields {
       return '${ApiConfig.apiBase}${s.startsWith('/') ? s : '/$s'}';
     }
 
-    final gallery = (media.isNotEmpty ? media : portfolio).map(normalize).whereType<String>().toList();
+    final gallery = (media.isNotEmpty ? media : portfolio)
+        .map(normalize)
+        .whereType<String>()
+        .toList();
 
-    final lat = double.tryParse('${_firstTruthy([a['latitude'], a['Latitude']]) ?? ''}');
-    final lng = double.tryParse('${_firstTruthy([a['longitude'], a['Longitude']]) ?? ''}');
+    final lat = double.tryParse(
+      '${_firstTruthy([a['latitude'], a['Latitude']]) ?? ''}',
+    );
+    final lng = double.tryParse(
+      '${_firstTruthy([a['longitude'], a['Longitude']]) ?? ''}',
+    );
     final hasCoords = lat != null && lng != null && !lat.isNaN && !lng.isNaN;
 
-    final city = _notUnknown(a['city']).isNotEmpty ? _notUnknown(a['city']) : _notUnknown(vendor['city']);
-    final address =
-        _notUnknown(a['address']).isNotEmpty ? _notUnknown(a['address']) : _notUnknown(a['Address']);
+    final city = _notUnknown(a['city']).isNotEmpty
+        ? _notUnknown(a['city'])
+        : _notUnknown(vendor['city']);
+    final address = _notUnknown(a['address']).isNotEmpty
+        ? _notUnknown(a['address'])
+        : _notUnknown(a['Address']);
 
     return VendorCardFields(
       id: service['id'],
-      name: _js(_firstTruthy([a['vendor_name'], a['Name'], vendor['businessName']]) ?? 'Unknown Vendor'),
+      name: _js(
+        _firstTruthy([a['vendor_name'], a['Name'], vendor['businessName']]) ??
+            'Unknown Vendor',
+      ),
       image: gallery.isNotEmpty ? gallery.first : kImageNotFound,
       address: address,
       area: _notUnknown(a['area']),
@@ -286,14 +315,18 @@ class RecentlyViewedStore {
       if (raw == null || raw.isEmpty) return [];
       final decoded = jsonDecode(raw);
       if (decoded is! List) return [];
-      return decoded.whereType<Map>().map((m) => Map<String, dynamic>.from(m)).toList();
+      return decoded
+          .whereType<Map>()
+          .map((m) => Map<String, dynamic>.from(m))
+          .toList();
     } catch (_) {
       return [];
     }
   }
 
   /// Ids, most recent first (compared as strings so `12` and `"12"` match).
-  Future<List<String>> ids() async => (await items()).map((e) => '${e['id']}').toList();
+  Future<List<String>> ids() async =>
+      (await items()).map((e) => '${e['id']}').toList();
 
   /// `trackView`: moves/adds [entry] to the front and trims to [maxItems].
   /// [entry] must carry an `id`; `viewed_at` is stamped here. Use
@@ -304,9 +337,15 @@ class RecentlyViewedStore {
     try {
       final list = await items();
       list.removeWhere((e) => '${e['id']}' == '$id');
-      list.insert(0, {...entry, 'viewed_at': DateTime.now().toUtc().toIso8601String()});
+      list.insert(0, {
+        ...entry,
+        'viewed_at': DateTime.now().toUtc().toIso8601String(),
+      });
       final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(storageKey, jsonEncode(list.take(maxItems).toList()));
+      await prefs.setString(
+        storageKey,
+        jsonEncode(list.take(maxItems).toList()),
+      );
     } catch (e) {
       debugPrint('[RecentlyViewed] record failed: $e');
     }
@@ -315,7 +354,9 @@ class RecentlyViewedStore {
   /// The entry `GridView.handleCardClick` stores (`GridView.jsx:239-248`).
   static Map<String, dynamic> entryForService(Map service) {
     final f = VendorCardFields.of(service);
-    final location = f.city.isNotEmpty ? f.city : (f.address.isNotEmpty ? f.address : null);
+    final location = f.city.isNotEmpty
+        ? f.city
+        : (f.address.isNotEmpty ? f.address : null);
     return {
       'id': f.id,
       'name': f.name,
@@ -331,12 +372,18 @@ class RecentlyViewedStore {
   /// `prioritizeRecentlyViewed` (`recentlyViewedHelper.js:12-51`): viewed
   /// items first in most-recent-first order, then everything else in its
   /// original order.
-  Future<List<Map<String, dynamic>>> sortRecentFirst(List<Map<String, dynamic>> list) async {
+  Future<List<Map<String, dynamic>>> sortRecentFirst(
+    List<Map<String, dynamic>> list,
+  ) async {
     return sortByRecentIds(list, await ids(), (m) => m['id']);
   }
 
   /// Pure form of [sortRecentFirst] for any item type.
-  static List<T> sortByRecentIds<T>(List<T> list, List<String> recentIds, Object? Function(T) idOf) {
+  static List<T> sortByRecentIds<T>(
+    List<T> list,
+    List<String> recentIds,
+    Object? Function(T) idOf,
+  ) {
     if (list.isEmpty || recentIds.isEmpty) return List<T>.from(list);
     final rank = <String, int>{};
     for (var i = 0; i < recentIds.length; i++) {
@@ -350,7 +397,9 @@ class RecentlyViewedStore {
     // List.sort is not stable; keep ties in input order explicitly.
     final indexed = recent.asMap().entries.toList()
       ..sort((x, y) {
-        final c = rank['${idOf(x.value)}']!.compareTo(rank['${idOf(y.value)}']!);
+        final c = rank['${idOf(x.value)}']!.compareTo(
+          rank['${idOf(y.value)}']!,
+        );
         return c != 0 ? c : x.key.compareTo(y.key);
       });
     return [...indexed.map((e) => e.value), ...others];
@@ -367,20 +416,32 @@ enum VendorInteraction { click, wishlist }
 /// Fire-and-forget `POST {apiBase}/interactions/add` for a signed-in user
 /// (`GridView.jsx:225-270`); silently does nothing without a token and never
 /// throws.
-Future<void> trackVendorInteraction(Object? serviceId, VendorInteraction action, {http.Client? client}) async {
+Future<void> trackVendorInteraction(
+  Object? serviceId,
+  VendorInteraction action, {
+  http.Client? client,
+}) async {
   if (serviceId == null) return;
   try {
     final prefs = await SharedPreferences.getInstance();
     final token = prefs.getString(ApiConfig.authTokenKey) ?? '';
     if (token.isEmpty) return;
-    final id = serviceId is num ? serviceId : (int.tryParse('$serviceId') ?? serviceId);
+    final id = serviceId is num
+        ? serviceId
+        : (int.tryParse('$serviceId') ?? serviceId);
     final c = client ?? http.Client();
     try {
       await c
           .post(
             Uri.parse('${ApiConfig.apiBase}/interactions/add'),
-            headers: {'Content-Type': 'application/json', 'Authorization': 'Bearer $token'},
-            body: jsonEncode({'vendor_subcategory_data_id': id, 'action': action.name}),
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': 'Bearer $token',
+            },
+            body: jsonEncode({
+              'vendor_subcategory_data_id': id,
+              'action': action.name,
+            }),
           )
           .timeout(const Duration(seconds: 15));
     } finally {
@@ -399,7 +460,10 @@ final Set<String> _inFlightViews = <String>{};
 /// set only after the request succeeds — `Detailed.jsx:5575-5607`). No auth
 /// header, like the web's bare `axios.post`. Returns the vendor's updated
 /// `profileViews` when the server reports it; never throws.
-Future<int?> incrementVendorView(Object? vendorId, {http.Client? client}) async {
+Future<int?> incrementVendorView(
+  Object? vendorId, {
+  http.Client? client,
+}) async {
   final key = '${vendorId ?? ''}'.trim();
   if (key.isEmpty || key == 'null' || key == '0') return null;
   if (_viewedVendors.contains(key) || _inFlightViews.contains(key)) return null;
@@ -480,16 +544,24 @@ List<VendorFaq> vendorFaqs(Map service, {String? name, String? city}) {
   final faqs = <VendorFaq>[];
 
   // 1. Price per plate / starting price
-  final vegStartingPrice = _firstTruthy([attrs['veg_starting_price'], vFood['per_plate_cost_range']]);
-  final generalStartingPrice = _firstTruthy([attrs['starting_price'], vPricing['starting_venue_price']]);
+  final vegStartingPrice = _firstTruthy([
+    attrs['veg_starting_price'],
+    vFood['per_plate_cost_range'],
+  ]);
+  final generalStartingPrice = _firstTruthy([
+    attrs['starting_price'],
+    vPricing['starting_venue_price'],
+  ]);
   if (vegStartingPrice != null || generalStartingPrice != null) {
     final priceText = vegStartingPrice != null
         ? '₹${_js(vegStartingPrice)} per plate for vegetarian menus'
         : 'starting price of ₹${_js(generalStartingPrice)}';
-    faqs.add(VendorFaq(
-      'What is the price per plate at $venueName?',
-      '$venueName${venueCity.isNotEmpty ? ' in $venueCity' : ''} starts at $priceText.',
-    ));
+    faqs.add(
+      VendorFaq(
+        'What is the price per plate at $venueName?',
+        '$venueName${venueCity.isNotEmpty ? ' in $venueCity' : ''} starts at $priceText.',
+      ),
+    );
   }
 
   // 2. Guest capacity
@@ -498,13 +570,19 @@ List<VendorFaq> vendorFaqs(Map service, {String? name, String? city}) {
   if (seatingCap != null || maxGuests != null) {
     final String capText;
     if (seatingCap != null && maxGuests != null) {
-      capText = 'accommodate seating for ${_js(seatingCap)} and up to ${_js(maxGuests)} total guests';
+      capText =
+          'accommodate seating for ${_js(seatingCap)} and up to ${_js(maxGuests)} total guests';
     } else if (seatingCap != null) {
       capText = 'accommodate ${_js(seatingCap)}';
     } else {
       capText = 'accommodate up to ${_js(maxGuests)} guests';
     }
-    faqs.add(VendorFaq('How many guests can $venueName accommodate?', '$venueName can $capText.'));
+    faqs.add(
+      VendorFaq(
+        'How many guests can $venueName accommodate?',
+        '$venueName can $capText.',
+      ),
+    );
   }
 
   // 3. Non-veg food policy
@@ -513,39 +591,54 @@ List<VendorFaq> vendorFaqs(Map service, {String? name, String? city}) {
     final text = _js(vegNonVeg);
     final lower = text.toLowerCase();
     final isPureVeg = lower.contains('pure veg') || lower == 'veg';
-    faqs.add(VendorFaq(
-      'Is non-veg food allowed at $venueName?',
-      isPureVeg
-          ? 'No, $venueName is a pure vegetarian venue.'
-          : 'Yes, non-vegetarian food options are available at $venueName ($text).',
-    ));
+    faqs.add(
+      VendorFaq(
+        'Is non-veg food allowed at $venueName?',
+        isPureVeg
+            ? 'No, $venueName is a pure vegetarian venue.'
+            : 'Yes, non-vegetarian food options are available at $venueName ($text).',
+      ),
+    );
   }
 
   // 4. Outside catering policy
-  final cateringPolicy = _firstTruthy([vFood['catering_policy'], attrs['catering_policy']]);
+  final cateringPolicy = _firstTruthy([
+    vFood['catering_policy'],
+    attrs['catering_policy'],
+  ]);
   if (cateringPolicy != null) {
-    faqs.add(VendorFaq(
-      'Is outside catering allowed at $venueName?',
-      'Catering policy at $venueName: ${_js(cateringPolicy)}.',
-    ));
+    faqs.add(
+      VendorFaq(
+        'Is outside catering allowed at $venueName?',
+        'Catering policy at $venueName: ${_js(cateringPolicy)}.',
+      ),
+    );
   }
 
   // 5. Outside DJ policy
-  final djPolicy = _firstTruthy([vEnt['dj_policy'], attrs['dJ_policy'], attrs['dj_policy']]);
+  final djPolicy = _firstTruthy([
+    vEnt['dj_policy'],
+    attrs['dJ_policy'],
+    attrs['dj_policy'],
+  ]);
   if (djPolicy != null) {
-    faqs.add(VendorFaq(
-      'Is outside DJ allowed at $venueName?',
-      'DJ policy at $venueName: ${_js(djPolicy)}.',
-    ));
+    faqs.add(
+      VendorFaq(
+        'Is outside DJ allowed at $venueName?',
+        'DJ policy at $venueName: ${_js(djPolicy)}.',
+      ),
+    );
   }
 
   // 6. Rooms available
   final roomCount = _firstTruthy([vRooms['num_rooms'], attrs['rooms']]);
   if (roomCount != null && roomCount != '0') {
-    faqs.add(VendorFaq(
-      'Are rooms available at $venueName?',
-      'Yes, $venueName offers ${_js(roomCount)} rooms for guests and bridal party stay.',
-    ));
+    faqs.add(
+      VendorFaq(
+        'Are rooms available at $venueName?',
+        'Yes, $venueName offers ${_js(roomCount)} rooms for guests and bridal party stay.',
+      ),
+    );
   }
 
   // 7. Parking
@@ -555,28 +648,126 @@ List<VendorFaq> vendorFaqs(Map service, {String? name, String? city}) {
     final parkDetails = parkingCap != null
         ? '${parkingInfo != null ? _js(parkingInfo) : 'Available'} (Capacity: ${_js(parkingCap)} vehicles)'
         : _js(parkingInfo);
-    faqs.add(VendorFaq('Is parking available at $venueName?', 'Parking at $venueName: $parkDetails.'));
+    faqs.add(
+      VendorFaq(
+        'Is parking available at $venueName?',
+        'Parking at $venueName: $parkDetails.',
+      ),
+    );
   }
 
   // 8. Time slots
-  final slots = _firstTruthy([attrs['slots'], vPricing['min_booking_duration']]);
+  final slots = _firstTruthy([
+    attrs['slots'],
+    vPricing['min_booking_duration'],
+  ]);
   if (slots != null) {
-    final slotText = slots is List ? slots.map((e) => e == null ? '' : _js(e)).join(', ') : _js(slots);
-    faqs.add(VendorFaq(
-      'What are the available time slots at $venueName?',
-      'Available booking slots/duration at $venueName: $slotText.',
-    ));
+    final slotText = slots is List
+        ? slots.map((e) => e == null ? '' : _js(e)).join(', ')
+        : _js(slots);
+    faqs.add(
+      VendorFaq(
+        'What are the available time slots at $venueName?',
+        'Available booking slots/duration at $venueName: $slotText.',
+      ),
+    );
   }
 
   // 9. Booking advance
-  final advance = _firstTruthy([vPricing['advance_payment_range'], attrs['advance_booking']]);
+  final advance = _firstTruthy([
+    vPricing['advance_payment_range'],
+    attrs['advance_booking'],
+  ]);
   if (advance != null) {
-    faqs.add(VendorFaq(
-      'How much is the booking advance at $venueName?',
-      'The advance payment required for booking $venueName is ${_js(advance)}.',
-    ));
+    faqs.add(
+      VendorFaq(
+        'How much is the booking advance at $venueName?',
+        'The advance payment required for booking $venueName is ${_js(advance)}.',
+      ),
+    );
   }
 
   if (faqs.length < 2) return const [];
   return faqs;
 }
+
+/// Lower-case, keep a-z 0-9 spaces and dashes, spaces → "-", squeeze dashes,
+/// trim dashes — the web's `slugifyCity` (GridView.jsx).
+String webSlugify(String value) => value
+    .toLowerCase()
+    .trim()
+    .replaceAll(RegExp(r'[^a-z0-9\s-]'), '')
+    .replaceAll(RegExp(r'\s+'), '-')
+    .replaceAll(RegExp(r'-+'), '-')
+    .replaceAll(RegExp(r'^-+|-+$'), '');
+
+/// The website's own page for a listing, built the way its GridView
+/// `handleCardClick` navigates:
+///   venues  → /wedding-venues/<city>/<slug>
+///   others  → /vendors/<category>/<city>/<slug>
+/// The detail page resolves `<slug>` through `GET /vendor-services/slug/:slug`
+/// (checked live: 200 for a row's `slug`).
+///
+/// Replaces sharing `attributes.URL`, which on imported listings is the old
+/// site's `/profile/<name>-<id>` link — no route for it on the current site,
+/// so it opened the 404 page.
+String vendorWebShareUrl(
+  Map service, {
+  required bool isVenue,
+  String city = '',
+}) {
+  final attrs = _map(service['attributes']);
+  final rawSlug = _js(service['slug'] ?? '').trim();
+  final name = _js(
+    attrs['vendor_name'] ??
+        attrs['name'] ??
+        _map(service['vendor'])['businessName'] ??
+        '',
+  );
+  final slug = rawSlug.isNotEmpty ? rawSlug : webSlugify(name);
+  if (slug.isEmpty) return '';
+
+  // The web's extractMainCity keeps the last comma-separated part.
+  final parts = city.split(',').map((p) => p.trim()).where((p) => p.isNotEmpty);
+  final citySlug = parts.isEmpty ? 'all' : webSlugify(parts.last);
+  final cityPart = citySlug.isEmpty ? 'all' : citySlug;
+
+  const base = 'https://www.happywedz.com';
+  final encodedSlug = Uri.encodeComponent(slug);
+  if (isVenue) return '$base/wedding-venues/$cityPart/$encodedSlug';
+
+  final category = webSlugify(
+    _js(_map(service['subcategory'])['name'] ?? vendorTypeNameOf(service)),
+  );
+  return '$base/vendors/${category.isEmpty ? 'all' : category}/$cityPart/$encodedSlug';
+}
+
+/// The vendor's real phone number, or '' when there is none. Imported rows
+/// carry the placeholder `0000000000` in `vendor.phone` (backend: "treat that
+/// as no phone"), and some of them have the real number in
+/// `attributes.Phone`, so that is tried next.
+// String vendorContactPhone(Map vendor, Map attributes) {
+//   // String clean(Object? v) {
+//   //   final s = (v ?? '').toString().trim();
+//   //   final digits = s.replaceAll(RegExp(r'\D'), '');
+//   //   if (digits.isEmpty || RegExp(r'^0+$').hasMatch(digits)) return '';
+//   //   return s;
+//   // }
+//   // The imported data also has junk such as "[8605140626" and hex ids like
+//   // "34e2dbc5a9" in Phone, so keep the digits and require a real length.
+//   String clean(Object? v) {
+//     final s = (v ?? '').toString().trim();
+//     final digits = s.replaceAll(RegExp(r'\D'), '');
+//     if (digits.length < 10 || digits.length > 13) return '';
+//     if (RegExp(r'^0+$').hasMatch(digits)) return '';
+//     return s.startsWith('+') ? '+$digits' : digits;
+//   }
+//
+//   final fromVendor = clean(vendor['phone']);
+//   if (fromVendor.isNotEmpty) return fromVendor;
+//   return clean(attributes['Phone'] ?? attributes['phone']);
+// }
+
+// Same rule everywhere now (attributes.Phone first, < 7 digits = none).
+String vendorContactPhone(Map vendor, Map attributes) =>
+    vendorPhoneOf(vendor, attributes);

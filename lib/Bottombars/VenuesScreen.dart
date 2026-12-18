@@ -1857,13 +1857,29 @@ class _VenuesScreenState extends State<VenuesScreen> {
                                   onChanged: _onSearchChanged,
                                   style: AppText.body,
                                   textInputAction: TextInputAction.search,
+                                  // decoration: InputDecoration(
+                                  //   isDense: true,
+                                  //   hintText: 'Search venues,name…',
+                                  //   hintStyle: AppText.body.copyWith(
+                                  //     color: AppColors.textTertiary,
+                                  //   ),
+                                  //   border: InputBorder.none,
+                                  // ),
+                                  // The theme's enabled/focused outline and
+                                  // white fill drew a second box inside the
+                                  // pill; switch them all off here.
                                   decoration: InputDecoration(
                                     isDense: true,
-                                    hintText: 'Search venues,name…',
+                                    filled: false,
+                                    contentPadding: EdgeInsets.zero,
+                                    hintText: 'Search venues, name…',
                                     hintStyle: AppText.body.copyWith(
                                       color: AppColors.textTertiary,
                                     ),
                                     border: InputBorder.none,
+                                    enabledBorder: InputBorder.none,
+                                    focusedBorder: InputBorder.none,
+                                    disabledBorder: InputBorder.none,
                                   ),
                                 ),
                               ),
@@ -2111,58 +2127,30 @@ class _VenuesScreenState extends State<VenuesScreen> {
   }
 
   Widget _buildGrid() {
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final width = constraints.maxWidth;
-        // 2 columns on phones, more on tablets / wide screens.
-        final crossAxisCount = width >= 1000
-            ? 4
-            : width >= 640
-                ? 3
-                : 2;
-        final tileWidth =
-            (width - AppSpacing.md * (crossAxisCount + 1)) / crossAxisCount;
-        final imageHeight = (tileWidth * 0.72).clamp(100.0, 180.0);
-        // Text grows with the user's font scale, so the tile height must too.
-        final textScale =
-            MediaQuery.textScalerOf(context).scale(14) / 14;
-        // padding(24) + title + 2 price lines + 2 meta rows + gaps.
-        final detailsHeight = 24 + (20 + 34 + 18 + 18) * textScale + 16;
-        final tileHeight = imageHeight + detailsHeight;
-
-        return GridView.builder(
-          controller: _scrollController,
-          padding: const EdgeInsets.fromLTRB(
-            AppSpacing.md,
-            AppSpacing.md,
-            AppSpacing.md,
-            AppSpacing.xxxl,
-          ),
-          physics: const AlwaysScrollableScrollPhysics(),
-          gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-            crossAxisCount: crossAxisCount,
-            crossAxisSpacing: AppSpacing.md,
-            mainAxisSpacing: AppSpacing.md,
-            mainAxisExtent: tileHeight,
-          ),
-          itemCount: venues.length + (isLoadingMore ? crossAxisCount : 0),
-          itemBuilder: (context, index) {
-            if (index >= venues.length) {
-              return const SkeletonBox(
-                height: double.infinity,
-                radius: AppRadii.lg,
-              );
-            }
-            return FadeSlideIn(
-              delay: AppMotion.staggerFor(index),
-              child: _buildVenueCard(
-                context,
-                venues[index],
-                compact: true,
-                imageHeight: imageHeight,
-              ),
-            );
-          },
+    return GridView.builder(
+      controller: _scrollController,
+      padding: const EdgeInsets.fromLTRB(
+        AppSpacing.md,
+        AppSpacing.md,
+        AppSpacing.md,
+        AppSpacing.xxxl,
+      ),
+      physics: const AlwaysScrollableScrollPhysics(),
+      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+        crossAxisCount: 2,
+        crossAxisSpacing: AppSpacing.md,
+        mainAxisSpacing: AppSpacing.md,
+        // Compact card (no action row) fits comfortably at this ratio.
+        childAspectRatio: 0.72,
+      ),
+      itemCount: venues.length + (isLoadingMore ? 2 : 0),
+      itemBuilder: (context, index) {
+        if (index >= venues.length) {
+          return const SkeletonBox(height: double.infinity, radius: AppRadii.lg);
+        }
+        return FadeSlideIn(
+          delay: AppMotion.staggerFor(index),
+          child: _buildVenueCard(context, venues[index], compact: true),
         );
       },
     );
@@ -2172,7 +2160,6 @@ class _VenuesScreenState extends State<VenuesScreen> {
     BuildContext context,
     Venue venue, {
     bool compact = false,
-    double? imageHeight,
   }) {
     void openDetails() => Navigator.push(
       context,
@@ -2200,7 +2187,7 @@ class _VenuesScreenState extends State<VenuesScreen> {
                 borderRadius: const BorderRadius.vertical(
                   top: Radius.circular(AppRadii.lg),
                 ),
-                child: _venueImage(venue, height: imageHeight ?? (compact ? 118 : 168)),
+                child: _venueImage(venue, height: compact ? 118 : 168),
               ),
               Positioned(
                 top: AppSpacing.sm,
@@ -2301,38 +2288,22 @@ class _VenuesScreenState extends State<VenuesScreen> {
                 if (venue.vegPrice.isNotEmpty ||
                     venue.nonVegPrice.isNotEmpty) ...[
                   const SizedBox(height: AppSpacing.xs),
-                  if (compact) ...[
-                    if (venue.vegPrice.isNotEmpty)
-                      Text(
-                        'Veg: ${venue.vegPrice}',
-                        style: AppText.priceSm,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    if (venue.nonVegPrice.isNotEmpty)
-                      Text(
-                        'Non-veg: ${venue.nonVegPrice}',
-                        style: AppText.priceSm,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                  ] else
-                    Wrap(
-                      spacing: AppSpacing.sm,
-                      runSpacing: AppSpacing.xxs,
-                      children: [
-                        if (venue.vegPrice.isNotEmpty)
-                          Text(
-                            'Veg: ${venue.vegPrice}',
-                            style: AppText.priceSm,
-                          ),
-                        if (venue.nonVegPrice.isNotEmpty)
-                          Text(
-                            'Non-veg: ${venue.nonVegPrice}',
-                            style: AppText.priceSm,
-                          ),
-                      ],
-                    ),
+                  Wrap(
+                    spacing: AppSpacing.sm,
+                    runSpacing: AppSpacing.xxs,
+                    children: [
+                      if (venue.vegPrice.isNotEmpty)
+                        Text(
+                          'Veg: ${venue.vegPrice}',
+                          style: AppText.priceSm,
+                        ),
+                      if (venue.nonVegPrice.isNotEmpty)
+                        Text(
+                          'Non-veg: ${venue.nonVegPrice}',
+                          style: AppText.priceSm,
+                        ),
+                    ],
+                  ),
                 ],
                 if (venue.area.trim().isNotEmpty) ...[
                   const SizedBox(height: AppSpacing.xs),

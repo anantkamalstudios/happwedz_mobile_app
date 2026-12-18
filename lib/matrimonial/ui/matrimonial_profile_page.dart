@@ -149,6 +149,12 @@ class _FilterPanelState extends State<_FilterPanel> {
                   }
                 }),
                 selectedColor: AppColors.pinkSurface,
+                // Theme gives selected chips white text (meant for the dark pink
+                // fill); on this light pink fill it was unreadable.
+                labelStyle: AppText.labelSm.copyWith(
+                  color: selected ? AppColors.primary : AppColors.textPrimary,
+                ),
+                checkmarkColor: AppColors.primary,
               );
             }).toList(),
           ),
@@ -170,6 +176,12 @@ class _FilterPanelState extends State<_FilterPanel> {
                   }
                 }),
                 selectedColor: AppColors.pinkSurface,
+                // Theme gives selected chips white text (meant for the dark pink
+                // fill); on this light pink fill it was unreadable.
+                labelStyle: AppText.labelSm.copyWith(
+                  color: selected ? AppColors.primary : AppColors.textPrimary,
+                ),
+                checkmarkColor: AppColors.primary,
               );
             }).toList(),
           ),

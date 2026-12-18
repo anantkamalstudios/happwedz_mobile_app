@@ -66,18 +66,43 @@ class _HoneymoonHomePageState extends State<HoneymoonHomePage> {
   // HoneymoonService _service = HoneymoonService.hotels;
   late HoneymoonService _service = widget.initialService;
 
+  /// Bumped by pull-to-refresh. The landing's data blocks (parked bookings,
+  /// recent stays, upcoming flights) are keyed on it, so a pull remounts and
+  /// reloads them; the search form is not keyed and keeps what was typed.
+  int _refreshTick = 0;
+
   @override
   void dispose() {
     _api.dispose();
     super.dispose();
   }
 
+  Future<void> _refresh() async {
+    setState(() => _refreshTick++);
+    // The blocks load on their own; hold the spinner long enough to read as
+    // a refresh rather than a flicker.
+    await Future<void>.delayed(const Duration(milliseconds: 900));
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: AppColors.background,
-      body: CustomScrollView(
-        physics: const BouncingScrollPhysics(),
+      // body: CustomScrollView(
+      //   physics: const BouncingScrollPhysics(),
+      body: RefreshIndicator(
+        color: AppColors.primary,
+        // The hero runs under the status bar; start the spinner below it.
+        edgeOffset: MediaQuery.paddingOf(context).top,
+        onRefresh: _refresh,
+        child: CustomScrollView(
+        // Bounce dragged the whole page down and showed a white strip above
+        // the hero; clamp, and stay pullable for the refresh spinner.
+        physics: kRefreshScrollPhysics,
+        // The search card is pulled 14px up over the hero (Transform below).
+        // With the default first-is-top order the hero painted over it and
+        // the card's rounded top was cut off; later slivers now paint on top.
+        paintOrder: SliverPaintOrder.lastIsTop,
         slivers: [
           SliverToBoxAdapter(
             child: HoneymoonHero(
@@ -145,24 +170,45 @@ class _HoneymoonHomePageState extends State<HoneymoonHomePage> {
 
           // A booking parked when the session expired, offered back.
           if (_service == HoneymoonService.hotels)
-            SliverToBoxAdapter(child: _ResumeHotelBooking(api: _api)),
+            SliverToBoxAdapter(
+              child: _ResumeHotelBooking(
+                key: ValueKey('resumeHotel.$_refreshTick'),
+                api: _api,
+              ),
+            ),
           // …and a cab chosen before the session ran out (the web's
           // `kind: "cab"` draft).
           if (_service == HoneymoonService.carRental)
-            SliverToBoxAdapter(child: _ResumeCabBooking(api: _api)),
+            SliverToBoxAdapter(
+              child: _ResumeCabBooking(
+                key: ValueKey('resumeCab.$_refreshTick'),
+                api: _api,
+              ),
+            ),
 
           // The web's hero lists the last few stays under the Hotels tab.
           if (_service == HoneymoonService.hotels)
-            SliverToBoxAdapter(child: _RecentHotelBookings(api: _api)),
+            SliverToBoxAdapter(
+              child: _RecentHotelBookings(
+                key: ValueKey('recentStays.$_refreshTick'),
+                api: _api,
+              ),
+            ),
 
           // …and "Upcoming Bookings" under the Flights search
           // (`HeroPage.jsx` → `UpcomingBookings.jsx`).
           if (_service == HoneymoonService.flights)
-            SliverToBoxAdapter(child: UpcomingFlightBookings(api: _api)),
+            SliverToBoxAdapter(
+              child: UpcomingFlightBookings(
+                key: ValueKey('upcomingFlights.$_refreshTick'),
+                api: _api,
+              ),
+            ),
 
           const SliverToBoxAdapter(child: _WhyBookWithUs()),
           const SliverToBoxAdapter(child: SizedBox(height: AppSpacing.xxxl)),
         ],
+      ),
       ),
     );
   }
@@ -179,7 +225,7 @@ class _HoneymoonHomePageState extends State<HoneymoonHomePage> {
 /// whole stack at `AuthGate`, so the draft is offered here instead: Continue
 /// reopens the hotel, re-reviews the parked room and refills the form.
 class _ResumeHotelBooking extends StatefulWidget {
-  const _ResumeHotelBooking({required this.api});
+  const _ResumeHotelBooking({super.key, required this.api});
 
   final HoneymoonApi api;
 
@@ -304,7 +350,7 @@ class _ResumeHotelBookingState extends State<_ResumeHotelBooking> {
 /// the same trip and reopens the same vehicle class from the same vendor,
 /// at today's price, with what was typed refilled.
 class _ResumeCabBooking extends StatefulWidget {
-  const _ResumeCabBooking({required this.api});
+  const _ResumeCabBooking({super.key, required this.api});
 
   final HoneymoonApi api;
 
@@ -433,7 +479,7 @@ class _ResumeCabBookingState extends State<_ResumeCabBooking> {
 /// a failure or an empty history hides the block rather than showing an
 /// error on the landing page, which is what the web does.
 class _RecentHotelBookings extends StatefulWidget {
-  const _RecentHotelBookings({required this.api});
+  const _RecentHotelBookings({super.key, required this.api});
 
   final HoneymoonApi api;
 
@@ -791,6 +837,12 @@ class _HotelSearchFormState extends State<HotelSearchForm> {
                     label: Text('$age'),
                     selected: age == current,
                     selectedColor: AppColors.pinkSurface,
+                    // Theme gives selected chips white text (meant for the dark pink
+                    // fill); on this light pink fill it was unreadable.
+                    labelStyle: AppText.labelSm.copyWith(
+                      color: (age == current) ? AppColors.primary : AppColors.textPrimary,
+                    ),
+                    checkmarkColor: AppColors.primary,
                     onSelected: (_) => Navigator.pop(sheetContext, age),
                   ),
               ],
@@ -820,6 +872,9 @@ class _HotelSearchFormState extends State<HotelSearchForm> {
     setState(() => residence ? _residence = picked : _nationality = picked);
   }
 
+  // Unused since the "Search in country" field was hidden (2026-12-11);
+  // kept for if the web brings the scope back.
+  // ignore: unused_element
   Future<void> _pickSearchCountry() async {
     final picked = await showModalBottomSheet<String>(
       context: context,
@@ -858,7 +913,8 @@ class _HotelSearchFormState extends State<HotelSearchForm> {
 
   Future<void> _search() async {
     if (_submitting) return;
-    FocusScope.of(context).unfocus();
+    // FocusScope.of(context).unfocus(); // left the field in the page's focus history, so it refocused (keyboard up) when the next picker/page closed
+    FocusManager.instance.primaryFocus?.unfocus();
     if (!_validate()) return;
 
     setState(() => _submitting = true);
@@ -873,7 +929,14 @@ class _HotelSearchFormState extends State<HotelSearchForm> {
         ratings: List.of(_ratings),
         nationality: _nationality,
         countryOfResidence: _residence,
-        countryName: _searchCountry,
+        // CLIENT FIX (2026-12-11): the country now comes from the picked
+        // destination, as on the web (`selectedSuggestion.countryName`).
+        // countryName: _searchCountry,
+        // countryName: _destination!.country.isNotEmpty
+        //     ? _destination!.country
+        //     : _searchCountry,
+        // `selectedSuggestion.countryName || ""` on the web.
+        countryName: _destination!.country,
         gstApplied: _gstClaim,
       );
       final result = await widget.api.searchHotels(query);
@@ -910,7 +973,7 @@ class _HotelSearchFormState extends State<HotelSearchForm> {
         _ratings.length +
         (_nationality != HoneymoonConfig.defaultNationality ? 1 : 0) +
         (_residence != HoneymoonConfig.defaultCountryOfResidence ? 1 : 0) +
-        (_searchCountry != 'INDIA' ? 1 : 0) +
+        // (_searchCountry != 'INDIA' ? 1 : 0) +
         (_gstClaim ? 1 : 0);
 
     return Column(
@@ -969,6 +1032,11 @@ class _HotelSearchFormState extends State<HotelSearchForm> {
                               label: Text(option.label),
                               selected: _ratings.contains(option.value),
                               selectedColor: AppColors.pinkSurface,
+                              // Theme gives selected chips white text (meant for the dark pink
+                              // fill); on this light pink fill it was unreadable.
+                              labelStyle: AppText.labelSm.copyWith(
+                                color: (_ratings.contains(option.value)) ? AppColors.primary : AppColors.textPrimary,
+                              ),
                               checkmarkColor: AppColors.primary,
                               onSelected: (on) => setState(
                                 () => on
@@ -992,18 +1060,21 @@ class _HotelSearchFormState extends State<HotelSearchForm> {
                         value: _countryName(_residence),
                         onTap: () => _pickNationality(residence: true),
                       ),
-                      const SizedBox(height: AppSpacing.md),
-                      const FieldLabel('Search in country'),
-                      TapField(
-                        icon: Icons.public_rounded,
-                        value:
-                            _countries
-                                .where((c) => c.code == _searchCountry)
-                                .firstOrNull
-                                ?.name ??
-                            'India',
-                        onTap: _pickSearchCountry,
-                      ),
+                      // CLIENT FIX (2026-12-11, "only Indian hotels"): the
+                      // web dropped the "Search in country" scope; suggestions
+                      // now cover every country, so the picker is hidden.
+                      // const SizedBox(height: AppSpacing.md),
+                      // const FieldLabel('Search in country'),
+                      // TapField(
+                      //   icon: Icons.public_rounded,
+                      //   value:
+                      //       _countries
+                      //           .where((c) => c.code == _searchCountry)
+                      //           .firstOrNull
+                      //           ?.name ??
+                      //       'India',
+                      //   onTap: _pickSearchCountry,
+                      // ),
                       const SizedBox(height: AppSpacing.sm),
                       CheckboxListTile(
                         value: _gstClaim,
@@ -1038,7 +1109,8 @@ class _HotelSearchFormState extends State<HotelSearchForm> {
           controller: _destinationController,
           selected: _destination,
           errorText: _destinationError,
-          country: _searchCountry,
+          // No country scope any more (web parity, 2026-12-11).
+          // country: _searchCountry,
           onSelected: (d) => setState(() {
             _destination = d;
             _destinationError = null;
@@ -1283,7 +1355,8 @@ class DestinationField extends StatefulWidget {
     required this.onSelected,
     this.selected,
     this.errorText,
-    this.country = 'INDIA',
+    // this.country = 'INDIA',
+    this.country,
   });
 
   final HoneymoonApi api;
@@ -1293,7 +1366,9 @@ class DestinationField extends StatefulWidget {
   final String? errorText;
 
   /// Upper-cased country the suggestions are scoped to (`selectedCountry`).
-  final String country;
+  /// Null (the default) searches every country, as the web does.
+  // final String country;
+  final String? country;
 
   @override
   State<DestinationField> createState() => _DestinationFieldState();
@@ -1462,7 +1537,8 @@ class _DestinationFieldState extends State<DestinationField> {
           onTap: () {
             widget.controller.text = d.displayName;
             setState(() => _open = false);
-            FocusScope.of(context).unfocus();
+            // FocusScope.of(context).unfocus(); // left the field in the page's focus history, so it refocused (keyboard up) when the next picker/page closed
+            FocusManager.instance.primaryFocus?.unfocus();
             widget.onSelected(d);
           },
           child: Padding(

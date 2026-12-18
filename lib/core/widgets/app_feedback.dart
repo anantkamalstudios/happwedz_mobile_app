@@ -435,6 +435,9 @@ class AppBottomSheet {
     bool isScrollControlled = true,
     bool isDismissible = true,
     bool showHandle = true,
+    // False lets the child manage its own scrolling, e.g. to keep action
+    // buttons pinned under a long scrolling body. Default unchanged.
+    bool scrollable = true,
     EdgeInsetsGeometry padding = const EdgeInsets.fromLTRB(
       AppSpacing.xl,
       AppSpacing.sm,
@@ -500,11 +503,16 @@ class AppBottomSheet {
                         ],
                       ),
                     ),
+                  // Flexible(
+                  //   child: SingleChildScrollView(
+                  //     padding: padding,
+                  //     child: child,
+                  //   ),
+                  // ),
                   Flexible(
-                    child: SingleChildScrollView(
-                      padding: padding,
-                      child: child,
-                    ),
+                    child: scrollable
+                        ? SingleChildScrollView(padding: padding, child: child)
+                        : Padding(padding: padding, child: child),
                   ),
                 ],
               ),

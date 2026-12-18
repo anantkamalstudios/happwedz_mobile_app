@@ -7,7 +7,6 @@ library;
 
 import 'package:flutter/material.dart';
 import 'package:share_plus/share_plus.dart';
-import '../../core/services/share_helper.dart';
 
 import '../../core/core.dart';
 import '../data/wedding_website_api.dart';
@@ -80,7 +79,7 @@ class _WeddingWebsitePreviewPageState extends State<WeddingWebsitePreviewPage> {
         cancelLabel: 'Later',
       );
       if (share && mounted) {
-        await shareSafely(context, ShareParams(text: result.publicUrl));
+        await SharePlus.instance.share(ShareParams(text: result.publicUrl));
       }
     } catch (e) {
       if (!mounted) return;
@@ -103,7 +102,7 @@ class _WeddingWebsitePreviewPageState extends State<WeddingWebsitePreviewPage> {
               tooltip: data.isPublished ? 'Share' : 'Publish first to share',
               icon: const Icon(Icons.share_rounded),
               onPressed: data.isPublished
-                  ? () => shareSafely(context,
+                  ? () => SharePlus.instance.share(
                       ShareParams(text: WeddingWebsiteApi.publicUrlFor(data.websiteUrl)),
                     )
                   : null,

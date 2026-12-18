@@ -40,6 +40,8 @@
     <uses-permission
         android:name="android.permission.READ_MEDIA_AUDIO"
         tools:node="remove" />
+    <!-- Push notifications (Android 13+ asks the user; see PushService). -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <application android:label="Happy Wedz"
         android:name="${applicationName}"
@@ -64,6 +66,17 @@
             </intent-filter>
         </activity>
         <meta-data android:name="flutterEmbedding" android:value="2"/>
+        <!-- FCM: small icon and channel for pushes shown while the app is
+             in the background. The backend sets the channel per category. -->
+        <meta-data
+            android:name="com.google.firebase.messaging.default_notification_icon"
+            android:resource="@drawable/ic_stat_notification" />
+        <meta-data
+            android:name="com.google.firebase.messaging.default_notification_color"
+            android:resource="@color/notification_color" />
+        <meta-data
+            android:name="com.google.firebase.messaging.default_notification_channel_id"
+            android:value="account" />
     </application>
     <queries>
         <intent>

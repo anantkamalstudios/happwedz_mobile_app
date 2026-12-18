@@ -75,13 +75,16 @@
 	<string>Happy Wedz needs access to your photo library to allow you to select and upload images.</string>
 
 	<key>NSPhotoLibraryAddUsageDescription</key>
-	<string>Happy Wedz needs permission to save images to your photo library.</string>
+	<string>HappyWedz saves your generated cards and try-on results to your photo library.</string>
 
 	<key>NSCameraUsageDescription</key>
 	<string>Happy Wedz needs camera access to capture photos for profiles and posts.</string>
 <key>NSAppleIDUsageDescription</key>
 <string>We use Apple Sign In to easily create your account.</string>
 
-
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>remote-notification</string>
+	</array>
 </dict>
 </plist>

@@ -251,7 +251,8 @@ class _InsuranceSearchFormState extends State<InsuranceSearchForm> {
 
   Future<void> _search() async {
     if (_submitting) return;
-    FocusScope.of(context).unfocus();
+    // FocusScope.of(context).unfocus(); // left the field in the page's focus history, so it refocused (keyboard up) when the next picker/page closed
+    FocusManager.instance.primaryFocus?.unfocus();
     setState(() => _error = null);
     final query = _buildQuery();
     if (query == null) {
@@ -306,6 +307,12 @@ class _InsuranceSearchFormState extends State<InsuranceSearchForm> {
                 label: Text(t.label),
                 selected: _type == t,
                 selectedColor: AppColors.pinkSurface,
+                // Theme gives selected chips white text (meant for the dark pink
+                // fill); on this light pink fill it was unreadable.
+                labelStyle: AppText.labelSm.copyWith(
+                  color: (_type == t) ? AppColors.primary : AppColors.textPrimary,
+                ),
+                checkmarkColor: AppColors.primary,
                 onSelected: (_) => setState(() {
                   _type = t;
                   _error = null;
@@ -364,6 +371,12 @@ class _InsuranceSearchFormState extends State<InsuranceSearchForm> {
               label: const Text('Country'),
               selected: !_byRegion,
               selectedColor: AppColors.pinkSurface,
+              // Theme gives selected chips white text (meant for the dark pink
+              // fill); on this light pink fill it was unreadable.
+              labelStyle: AppText.labelSm.copyWith(
+                color: (!_byRegion) ? AppColors.primary : AppColors.textPrimary,
+              ),
+              checkmarkColor: AppColors.primary,
               onSelected: (_) => setState(() {
                 _byRegion = false;
                 _destination = null;
@@ -374,6 +387,12 @@ class _InsuranceSearchFormState extends State<InsuranceSearchForm> {
               label: const Text('Popular region'),
               selected: _byRegion,
               selectedColor: AppColors.pinkSurface,
+              // Theme gives selected chips white text (meant for the dark pink
+              // fill); on this light pink fill it was unreadable.
+              labelStyle: AppText.labelSm.copyWith(
+                color: (_byRegion) ? AppColors.primary : AppColors.textPrimary,
+              ),
+              checkmarkColor: AppColors.primary,
               onSelected: (_) => setState(() {
                 _byRegion = true;
                 _destination = kInsurancePopularRegions.first;
@@ -394,6 +413,12 @@ class _InsuranceSearchFormState extends State<InsuranceSearchForm> {
                   label: Text(r.label),
                   selected: _destination == r,
                   selectedColor: AppColors.pinkSurface,
+                  // Theme gives selected chips white text (meant for the dark pink
+                  // fill); on this light pink fill it was unreadable.
+                  labelStyle: AppText.labelSm.copyWith(
+                    color: (_destination == r) ? AppColors.primary : AppColors.textPrimary,
+                  ),
+                  checkmarkColor: AppColors.primary,
                   onSelected: (_) => setState(() => _destination = r),
                 ),
             ],
@@ -595,6 +620,12 @@ class _InsuranceSearchFormState extends State<InsuranceSearchForm> {
                 label: Text(d.label),
                 selected: _amtDestination == d,
                 selectedColor: AppColors.pinkSurface,
+                // Theme gives selected chips white text (meant for the dark pink
+                // fill); on this light pink fill it was unreadable.
+                labelStyle: AppText.labelSm.copyWith(
+                  color: (_amtDestination == d) ? AppColors.primary : AppColors.textPrimary,
+                ),
+                checkmarkColor: AppColors.primary,
                 onSelected: (_) => setState(() => _amtDestination = d),
               ),
           ],
@@ -609,6 +640,12 @@ class _InsuranceSearchFormState extends State<InsuranceSearchForm> {
                 label: Text(d.label),
                 selected: _amtTripDays == d.days,
                 selectedColor: AppColors.pinkSurface,
+                // Theme gives selected chips white text (meant for the dark pink
+                // fill); on this light pink fill it was unreadable.
+                labelStyle: AppText.labelSm.copyWith(
+                  color: (_amtTripDays == d.days) ? AppColors.primary : AppColors.textPrimary,
+                ),
+                checkmarkColor: AppColors.primary,
                 onSelected: (_) => setState(() => _amtTripDays = d.days),
               ),
           ],
@@ -883,7 +920,8 @@ class _InsuranceResultsPageState extends State<InsuranceResultsPage> {
           children: [
             Text(
               'Travel Insurance Packages',
-              style: AppText.cardTitle,
+              // style: AppText.cardTitle, // white on the pink app bar
+              style: AppText.cardTitle.copyWith(color: Colors.white),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
             ),
@@ -891,7 +929,8 @@ class _InsuranceResultsPageState extends State<InsuranceResultsPage> {
               '${q.destination.label} · ${formatTripDate(q.start)} – '
               '${formatTripDate(q.end)} · $n traveller${n == 1 ? '' : 's'} · '
               '${q.planType.label}',
-              style: AppText.caption,
+              // style: AppText.caption, // white on the pink app bar
+              style: AppText.caption.copyWith(color: Colors.white70),
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
             ),

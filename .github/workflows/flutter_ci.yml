@@ -13,10 +13,30 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
 
+      # 2026-12-15: AGP 9 lint needs Java 21 (it calls List.removeLast()).
+      # The runner defaults to Java 17, so :file_selector_android:
+      # lintVitalAnalyzeRelease crashed with NoSuchMethodError. Local builds
+      # use Android Studio's JDK 21.
+      - name: Setup Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
         with:
           channel: stable
+          # Pinned to the version the project is built with locally.
+          # 2026-12-12: moved 3.38.5 -> 3.50.1 together with Gradle 9.5.0 /
+          # AGP 9.3.1 / Kotlin 2.4.20; pubspec.lock now needs Flutter >= 3.47.
+          # flutter-version: 3.38.5
+          flutter-version: 3.50.1
+
+      # Make Flutter build with the Java 21 installed above, whatever else
+      # the runner has.
+      - name: Use Java 21 for Flutter
+        run: flutter config --jdk-dir "$env:JAVA_HOME"
 
       - name: Install dependencies
         run: flutter pub get

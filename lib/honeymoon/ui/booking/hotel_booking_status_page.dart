@@ -214,6 +214,7 @@ class _HotelBookingStatusPageState extends State<HotelBookingStatusPage> {
                 '${firstNonEmpty([readKey(e.data, 'error')], fallback: 'access denied')}';
             _errorCode = asString(digPath(e.data, ['errors', 0, 'errCode']));
           });
+          debugPrint('Hotel booking declined, error code: $_errorCode');
           break;
         }
         setState(() {
@@ -588,14 +589,25 @@ class _HotelBookingStatusPageState extends State<HotelBookingStatusPage> {
               label: 'Pay before',
               value: formatPolicyDateTime(_status.deadline),
             ),
+          // if (_status.createdOn.isNotEmpty)
+          //   DetailRow(label: 'Created on', value: _status.createdOn),
+          // 2026-12-17: was the raw "2026-12-17T08:41:22.000Z"; same local
+          // format as the booking detail page's "Booked on".
           if (_status.createdOn.isNotEmpty)
-            DetailRow(label: 'Created on', value: _status.createdOn),
+            DetailRow(
+              label: 'Created on',
+              value: DateTime.tryParse(_status.createdOn) == null
+                  ? _status.createdOn
+                  : formatTripDateTime(DateTime.tryParse(_status.createdOn)),
+            ),
           if (_status.email.isNotEmpty)
             DetailRow(label: 'Contact email', value: _status.email),
           if (_status.phone.isNotEmpty)
             DetailRow(label: 'Contact phone', value: _status.phone),
-          if (_errorCode.isNotEmpty)
-            DetailRow(label: 'Error code', value: _errorCode),
+          // A supplier error code means nothing to a customer; hidden
+          // 2026-12-17. It still goes to the debug log when it is set.
+          // if (_errorCode.isNotEmpty)
+          //   DetailRow(label: 'Error code', value: _errorCode),
         ],
       ),
     );

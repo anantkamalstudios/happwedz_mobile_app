@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
@@ -16,6 +17,7 @@ import '../core/services/city_locator.dart';
 import '../core/services/response_cache.dart';
 import '../core/services/vendor_visibility.dart';
 import '../WedChecklist/ChecklistScreen.dart';
+import '../planning/planning_tab_screen.dart';
 import '../Wishlist/Wishlistscreen.dart';
 import '../ai_chat_screen/ai_chat_screen.dart';
 import '../budget/budget.dart';
@@ -31,8 +33,10 @@ import '../blog/blog_api.dart';
 import '../blog/blog_article_page.dart';
 import 'Vendor.dart';
 // import 'VenuesScreen.dart'; // tab replaced by VendorServicesScreen
-import 'designstudio1.dart';
+// import 'designstudio1.dart'; // Studio tab hidden for now; restore with it.
 import 'morescreen.dart';
+import '../notifications/notifications_screen.dart';
+import '../notifications/push_service.dart';
 
 // AUDIT NOTE:
 // `HomeScreen` (this class and `_HomeScreenState`, roughly lines 27–950) is an
@@ -1587,6 +1591,11 @@ class _WeddingHomePageState extends State<WeddingHomePage> {
         (decoded is Map ? decoded['data'] : null) ?? [];
     return dataList.map((item) {
       return <String, dynamic>{
+        // 2026-12-17: the id was dropped, so tapping a card opened
+        // BlogArticlePage(blogId: '') → GET /blogs/ → 404. postDate is kept
+        // too so the article preview (BlogSummary.fromJson) has its date.
+        'id': item['id'],
+        'postDate': item['postDate'] ?? '',
         'title': item['title'] ?? 'No Title',
         'shortDescription': item['shortDescription'] ?? '',
         'image': item['image']?.toString() ?? '',
@@ -2396,7 +2405,8 @@ class _WeddingHomePageState extends State<WeddingHomePage> {
 
   /// Dismisses the search UI and opens the tapped vendor.
   void _openVendor(dynamic service) {
-    FocusScope.of(context).unfocus();
+    // FocusScope.of(context).unfocus(); // left the field in the page's focus history, so it refocused (keyboard up) when the next picker/page closed
+    FocusManager.instance.primaryFocus?.unfocus();
     _closeSearch();
     Navigator.push(
       context,
@@ -2837,6 +2847,58 @@ class _WeddingHomePageState extends State<WeddingHomePage> {
                 },
               ),
               const SizedBox(width: AppSpacing.sm),
+              // Bell with the unread count (PushService); signed-in only.
+              ValueListenableBuilder<int>(
+                valueListenable: PushService.instance.unreadCount,
+                builder: (context, unread, _) => Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    _headerIcon(
+                      icon: Icons.notifications_none_rounded,
+                      tooltip: 'Notifications',
+                      onTap: () async {
+                        final loggedIn = await requireAuthentication(
+                          context,
+                          reason: 'Sign in to see your notifications.',
+                        );
+                        if (!mounted || !loggedIn) return;
+                        await Navigator.push(
+                          context,
+                          AnimatedPageRoute(page: const NotificationsScreen()),
+                        );
+                        PushService.instance.refreshUnread();
+                      },
+                    ),
+                    if (unread > 0)
+                      Positioned(
+                        right: -2,
+                        top: -2,
+                        child: IgnorePointer(
+                          child: Container(
+                            constraints: const BoxConstraints(minWidth: 18),
+                            height: 18,
+                            padding: const EdgeInsets.symmetric(horizontal: 4),
+                            alignment: Alignment.center,
+                            decoration: BoxDecoration(
+                              color: Colors.white,
+                              borderRadius: AppRadii.rPill,
+                            ),
+                            child: Text(
+                              unread > 99 ? '99+' : '$unread',
+                              style: AppText.caption.copyWith(
+                                color: AppColors.primary,
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w700,
+                                height: 1,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: AppSpacing.sm),
               _headerIcon(
                 icon: Icons.person_outline_rounded,
                 tooltip: 'Profile',
@@ -2876,8 +2938,11 @@ class _WeddingHomePageState extends State<WeddingHomePage> {
                 },
                 style: AppText.body,
                 decoration: InputDecoration(
+                  // 2026-12-17: the search only covers vendor listings
+                  // (/vendor-services), not ideas.
                   hintText: _selectedCity == null
-                      ? 'Search venues, vendors, ideas…'
+                      // ? 'Search venues, vendors, ideas…'
+                      ? 'Search venues and vendors…'
                       : 'Search vendors in $_selectedCity…',
                   prefixIcon: const Icon(
                     Icons.search_rounded,
@@ -2941,7 +3006,14 @@ class _WeddingHomePageState extends State<WeddingHomePage> {
     const double itemWidth = 76;
     // Height is derived from the content, not guessed, so two-line labels can
     // never overflow the rail.
-    const double railHeight = avatar + 8 + 32;
+    // const double railHeight = avatar + 8 + 32;
+    // 32px only fits two caption lines at text scale 1.0; at the large phone
+    // font (app allows up to 1.2x) "Photographers"/"Planning" overflowed by
+    // 2px. Size the label area with the user's text scale instead.
+    final double labelLine =
+        MediaQuery.textScalerOf(context).scale(AppText.caption.fontSize!) *
+            1.25;
+    final double railHeight = avatar + AppSpacing.sm + labelLine * 2 + 4;
 
     if (isLoadingCategories) {
       return SizedBox(
@@ -3102,17 +3174,45 @@ class _WeddingHomePageState extends State<WeddingHomePage> {
           children: [
             avatar,
             const SizedBox(height: AppSpacing.sm),
-            Text(
-              label,
-              textAlign: TextAlign.center,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: AppText.caption.copyWith(
-                color: AppColors.textPrimary,
-                fontWeight: FontWeight.w500,
-                height: 1.25,
+            // Text(
+            //   label,
+            //   textAlign: TextAlign.center,
+            //   maxLines: 2,
+            //   overflow: TextOverflow.ellipsis,
+            //   style: AppText.caption.copyWith(
+            //     color: AppColors.textPrimary,
+            //     fontWeight: FontWeight.w500,
+            //     height: 1.25,
+            //   ),
+            // ),
+            // A single long word ("Photographers") used to break mid-word
+            // ("Photograp/hers") at large font; shrink it onto one line instead.
+            if (!label.trim().contains(RegExp(r'\s')))
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  label,
+                  textAlign: TextAlign.center,
+                  maxLines: 1,
+                  style: AppText.caption.copyWith(
+                    color: AppColors.textPrimary,
+                    fontWeight: FontWeight.w500,
+                    height: 1.25,
+                  ),
+                ),
+              )
+            else
+              Text(
+                label,
+                textAlign: TextAlign.center,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: AppText.caption.copyWith(
+                  color: AppColors.textPrimary,
+                  fontWeight: FontWeight.w500,
+                  height: 1.25,
+                ),
               ),
-            ),
           ],
         ),
       ),
@@ -3425,7 +3525,15 @@ class _WeddingHomePageState extends State<WeddingHomePage> {
       final nonVeg = attributes['non_veg_price']?.toString() ?? "";
       if (veg.isNotEmpty || nonVeg.isNotEmpty) {
         if (veg.isNotEmpty && nonVeg.isNotEmpty) {
-          price = "₹$veg - ₹$nonVeg";
+          // price = "₹$veg - ₹$nonVeg";
+          // These are the veg and non-veg plate rates, not a range: shown as
+          // "₹656 - ₹550" the card read like a backwards range. "Starting
+          // from" takes the lower of the two.
+          final v = num.tryParse(veg.replaceAll(RegExp(r'[^0-9.]'), ''));
+          final n = num.tryParse(nonVeg.replaceAll(RegExp(r'[^0-9.]'), ''));
+          price = (v != null && n != null)
+              ? "₹${v <= n ? veg : nonVeg}"
+              : "₹$veg";
         } else {
           price = "₹${veg.isNotEmpty ? veg : nonVeg}";
         }
@@ -4450,6 +4558,20 @@ class _WeddingHomePageState extends State<WeddingHomePage> {
   //   );
   // }
   Widget _buildInterestingReadsSection() {
+    // The title/excerpt boxes were fixed at 38/34px, which clipped the second
+    // excerpt line at the large phone font. Grow them with the text scale.
+    // Android 14+ scales small fonts more than large ones, so scale the font
+    // size (not the box height) and multiply by line height × lines.
+    final ts = MediaQuery.textScalerOf(context);
+    double twoLines(TextStyle st) =>
+        ts.scale(st.fontSize!) * (st.height ?? 1.2) * 2 + 1;
+    final double titleBoxH = math.max(38, twoLines(AppText.cardTitle));
+    final double descBoxH = math.max(34, twoLines(AppText.cardSubtitle));
+    final double captionGrow =
+        (ts.scale(AppText.caption.fontSize!) - AppText.caption.fontSize!) *
+            (AppText.caption.height ?? 1.2);
+    final double railExtra =
+        (titleBoxH - 38) + (descBoxH - 34) + math.max(0, captionGrow);
     final cards = <Widget>[];
     for (var index = 0; index < blogPosts.length; index++) {
       final post = blogPosts[index];
@@ -4509,7 +4631,8 @@ class _WeddingHomePageState extends State<WeddingHomePage> {
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         SizedBox(
-                          height: 38,
+                          // height: 38,
+                          height: titleBoxH,
                           child: Text(
                             title,
                             style: AppText.cardTitle,
@@ -4519,7 +4642,8 @@ class _WeddingHomePageState extends State<WeddingHomePage> {
                         ),
                         const SizedBox(height: 4),
                         SizedBox(
-                          height: 34,
+                          // height: 34,
+                          height: descBoxH,
                           child: Text(
                             shortDesc,
                             style: AppText.cardSubtitle,
@@ -4571,7 +4695,8 @@ class _WeddingHomePageState extends State<WeddingHomePage> {
           isEmpty: blogPosts.isEmpty,
           emptyTitle: 'No stories yet',
           emptyMessage: 'New reads are published regularly — check back soon.',
-          height: 282,
+          // height: 282,
+          height: 282 + railExtra,
           children: cards,
         ),
       ],
@@ -5003,6 +5128,25 @@ class BottomBars extends StatefulWidget {
 class _BottomBarsState extends State<BottomBars> {
   int _selectedIndex = 0;
 
+  // "Home" buttons on inner screens (AppTabs.goHome) land here.
+  @override
+  void initState() {
+    super.initState();
+    AppTabs.requests.addListener(_onTabRequest);
+  }
+
+  @override
+  void dispose() {
+    AppTabs.requests.removeListener(_onTabRequest);
+    super.dispose();
+  }
+
+  void _onTabRequest() {
+    final tab = AppTabs.requests.value;
+    if (tab < 0 || tab >= _screens.length || !mounted) return;
+    setState(() => _selectedIndex = tab);
+  }
+
   // All screens for bottom nav
   final List<Widget> _screens = [
     const WeddingHomePage(),
@@ -5017,7 +5161,12 @@ class _BottomBarsState extends State<BottomBars> {
       filterBySubcategory: false,
       embedded: true,
     ),
-    VirtualTryOnScreennnnnnn(),
+    // Studio tab hidden for now (2026-12-14, not in use yet; keep for later).
+    // Re-enable together with its _NavItem below — the two lists must stay
+    // the same length and order.
+    // VirtualTryOnScreennnnnnn(),
+    // Planning tab (2026-12-14) takes the middle slot Studio used.
+    const PlanningTabScreen(),
     const VendorCategoriesScreen(),
     MoreOptionsScreen(),
     // VenueDetailsScreen()
@@ -5049,11 +5198,17 @@ class _BottomBarsState extends State<BottomBars> {
       activeIcon: Icons.location_on_rounded,
       label: 'Venues',
     ),
+    // Studio tab hidden for now (2026-12-14); see _screens above.
+    // _NavItem(
+    //   icon: Icons.auto_awesome_outlined,
+    //   activeIcon: Icons.auto_awesome,
+    //   label: 'Studio',
+    //   isCenter: true,
+    // ),
     _NavItem(
-      icon: Icons.auto_awesome_outlined,
-      activeIcon: Icons.auto_awesome,
-      label: 'Studio',
-      isCenter: true,
+      icon: Icons.event_note_outlined,
+      activeIcon: Icons.event_note_rounded,
+      label: 'Planning',
     ),
     _NavItem(
       icon: Icons.people_outline_rounded,

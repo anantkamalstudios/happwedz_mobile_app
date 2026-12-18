@@ -2106,7 +2106,9 @@ void main() {
         'journeyType': 'airport_transfer',
         'tripType': 'oneway',
         'passengers': 2,
-        'quoteFilter': {'paxCount': 2},
+        // 'quoteFilter': {'paxCount': 2},
+        // No quoteFilter since 2026-12-11 (web parity); bags travel as-is.
+        'bags': 3,
       });
     });
 
@@ -2124,7 +2126,11 @@ void main() {
       expect(p['returnDate'], '2030-03-12 18:00');
       expect(p['journeyType'], 'outstation');
       // `Number(luggage) || 1`: zero bags still sends 1.
-      expect(p['quoteFilter'], {'paxCount': 4, 'luggageCount': 1});
+      // expect(p['quoteFilter'], {'paxCount': 4, 'luggageCount': 1});
+      // The supplier filter is gone (2026-12-11); the results screen applies
+      // the group size instead.
+      expect(p.containsKey('quoteFilter'), isFalse);
+      expect(p['bags'], 0);
     });
 
     test('local keeps the same shape', () {

@@ -37,10 +37,15 @@ import '../models/wedding_website_models.dart';
 
 /// A failure the UI can render without leaking internals.
 class WeddingWebsiteApiException implements Exception {
-  WeddingWebsiteApiException(this.message, {this.statusCode});
+  WeddingWebsiteApiException(this.message, {this.statusCode, this.existingId});
 
   final String message;
   final int? statusCode;
+
+  /// Set when create is refused (400) because this couple already has a
+  /// website on the template; the server names the one to edit instead
+  /// (`saveError` in the web's weddingWebsiteApi.js).
+  final String? existingId;
 
   bool get isUnauthorized => statusCode == 401 || statusCode == 403;
 
@@ -65,6 +70,11 @@ class WeddingWebsiteApi {
   final http.Client _client;
 
   static const Duration _timeout = Duration(seconds: 30);
+
+  /// Create/update carry every photo in one request; 30s was too short on a
+  /// mobile connection, and a timed-out create that had actually reached the
+  /// server made the retry fail as a duplicate (client report, 2026-12-11).
+  static const Duration _uploadTimeout = Duration(seconds: 120);
 
   // ---------------------------------------------------------------------------
   // Plumbing
@@ -109,9 +119,20 @@ class WeddingWebsiteApi {
       }
     }
     debugPrint('[WeddingWebsiteApi] $label HTTP ${res.statusCode}: ${res.body}');
+    String? existingId;
+    try {
+      final decoded = jsonDecode(res.body);
+      if (decoded is Map) {
+        final id = asString(decoded['existingId']);
+        if (id.isNotEmpty) existingId = id;
+      }
+    } catch (_) {
+      // Not JSON — no id to recover.
+    }
     throw WeddingWebsiteApiException(
       _messageForStatus(res.statusCode, res.body),
       statusCode: res.statusCode,
+      existingId: existingId,
     );
   }
 
@@ -129,11 +150,20 @@ class WeddingWebsiteApi {
             : 'Some of those details are not valid. Please review and try again.';
       default:
         if (status >= 500) {
-          return 'Our server is busy right now. Please try again shortly.';
+          // return 'Our server is busy right now. Please try again shortly.';
+          return 'Something went wrong at our end, not yours - nothing you '
+              'typed caused this. Please try again in a minute.';
         }
-        return detail.isNotEmpty && detail.length <= 160
+        // CLIENT FIX (2026-12-11, "creation not happening"): the server's 4xx
+        // message names what to fix (a bad photo, a missing field), so it is
+        // passed through as the web does; the old 160-char cap hid most of
+        // them behind "Something went wrong".
+        // return detail.isNotEmpty && detail.length <= 160
+        //     ? detail
+        //     : 'Something went wrong. Please try again.';
+        return detail.isNotEmpty && detail.length <= 400
             ? detail
-            : 'Something went wrong. Please try again.';
+            : 'The server answered $status. Please try again.';
     }
   }
 
@@ -154,10 +184,11 @@ class WeddingWebsiteApi {
 
   Future<http.Response> _run(
     Future<http.Response> Function() run,
-    String label,
-  ) async {
+    String label, {
+    Duration timeout = _timeout,
+  }) async {
     try {
-      return await run().timeout(_timeout);
+      return await run().timeout(timeout);
     } on TimeoutException {
       throw WeddingWebsiteApiException(
         'That took too long. Please check your connection and try again.',
@@ -243,7 +274,7 @@ class WeddingWebsiteApi {
       // makes multipart calls mockable in tests, same as every GET/POST here.
       final streamed = await _client.send(request);
       return http.Response.fromStream(streamed);
-    }, '$method $path (multipart)');
+    }, '$method $path (multipart)', timeout: _uploadTimeout);
 
     return _decode(res, '$method $path (multipart)');
   }
@@ -271,8 +302,11 @@ class WeddingWebsiteApi {
   /// `POST weddingwebsite/wedding-websites` — `createWebsite`. Multipart;
   /// field names come straight from `buildFormData` in
   /// `WeddingWebsiteForm.jsx`.
-  Future<String> createWebsite(WeddingWebsiteDraft draft) async {
-    final built = await _buildMultipartParts(draft);
+  ///
+  /// [asDraft] sends `draft=true`, so the website is saved but not published
+  /// (the web's "Save as draft" and save-on-back).
+  Future<String> createWebsite(WeddingWebsiteDraft draft, {bool asDraft = false}) async {
+    final built = await _buildMultipartParts(draft, asDraft: asDraft);
     final json = await _multipart(
       'POST',
       'wedding-websites',
@@ -283,19 +317,29 @@ class WeddingWebsiteApi {
     return firstNonEmpty([
       json is Map ? json['id'] : null,
       json is Map ? json['_id'] : null,
+      json is Map ? _field(json['website'], 'id') : null,
+      json is Map ? _field(json['data'], 'id') : null,
     ]);
   }
 
+  static Object? _field(dynamic source, String key) => source is Map ? source[key] : null;
+
   /// `PUT weddingwebsite/wedding-websites/:id` — `updateWebsite`.
-  Future<void> updateWebsite(String id, WeddingWebsiteDraft draft) async {
-    final built = await _buildMultipartParts(draft);
-    await _multipart(
+  ///
+  /// Returns the record's `isPublished` after the save when the server says
+  /// (an update never publishes; `asDraft` takes a live site offline).
+  Future<bool?> updateWebsite(String id, WeddingWebsiteDraft draft, {bool asDraft = false}) async {
+    final built = await _buildMultipartParts(draft, asDraft: asDraft);
+    final json = await _multipart(
       'PUT',
       'wedding-websites/${Uri.encodeComponent(id)}',
       fields: built.fields,
       repeatedTextFields: built.repeatedTextFields,
       fileFields: built.fileFields,
     );
+    final website = json is Map ? (json['website'] ?? json['data'] ?? json) : null;
+    final published = _field(website, 'isPublished');
+    return published is bool ? published : null;
   }
 
   /// `DELETE weddingwebsite/wedding-websites/:id` — `deleteWebsite`.
@@ -372,17 +416,35 @@ class WeddingWebsiteApi {
   // Multipart body builder — mirrors buildFormData() in WeddingWebsiteForm.jsx
   // ---------------------------------------------------------------------------
 
-  Future<_MultipartParts> _buildMultipartParts(WeddingWebsiteDraft draft) async {
+  Future<_MultipartParts> _buildMultipartParts(
+    WeddingWebsiteDraft draft, {
+    bool asDraft = false,
+  }) async {
+    // final fields = <String, String>{
+    //   'userId': await _userId(),
+    //   'templateId': draft.template.id,
+    //   'weddingDate': draft.weddingDate,
+    // };
     final fields = <String, String>{
+      // Only on a draft; absent means publish, as on the web.
+      if (asDraft) 'draft': 'true',
       'userId': await _userId(),
       'templateId': draft.template.id,
-      'weddingDate': draft.weddingDate,
+      // Omitted when empty so an incomplete draft does not send "" to the
+      // DATEONLY column.
+      if (draft.weddingDate.isNotEmpty) 'weddingDate': draft.weddingDate,
     };
 
     fields['brideData'] = jsonEncode(_personJson(draft.brideName, draft.brideDescription, draft.brideImage));
     fields['groomData'] = jsonEncode(_personJson(draft.groomName, draft.groomDescription, draft.groomImage));
 
-    final loveStory = _reorderFilesFirst<LoveStoryDraft>(
+    // CLIENT FIX (2026-12-11, "Love Story / Wedding Party photo not
+    // working"): entries used to be re-sorted files-first so the server could
+    // pair file N with entry N, which moved a story with a new photo to the
+    // top of the timeline. The web now keeps the couple's order and sends
+    // `<section>ImageIndexes` saying which entry each file belongs to.
+    // final loveStory = _reorderFilesFirst<LoveStoryDraft>(
+    final loveStory = _withImageIndexes<LoveStoryDraft>(
       draft.loveStory,
       (e) => e.image.file,
       (e) => {
@@ -394,8 +456,12 @@ class WeddingWebsiteApi {
       },
     );
     fields['loveStory'] = jsonEncode(loveStory.json);
+    if (loveStory.indexes.isNotEmpty) {
+      fields['loveStoryImageIndexes'] = jsonEncode(loveStory.indexes);
+    }
 
-    final weddingParty = _reorderFilesFirst<WeddingPartyDraft>(
+    // final weddingParty = _reorderFilesFirst<WeddingPartyDraft>(
+    final weddingParty = _withImageIndexes<WeddingPartyDraft>(
       draft.weddingParty,
       (e) => e.image.file,
       (e) => {
@@ -408,13 +474,20 @@ class WeddingWebsiteApi {
       },
     );
     fields['weddingParty'] = jsonEncode(weddingParty.json);
+    if (weddingParty.indexes.isNotEmpty) {
+      fields['weddingPartyImageIndexes'] = jsonEncode(weddingParty.indexes);
+    }
 
-    final whenWhere = _reorderFilesFirst<WhenWhereDraft>(
+    // final whenWhere = _reorderFilesFirst<WhenWhereDraft>(
+    final whenWhere = _withImageIndexes<WhenWhereDraft>(
       draft.whenWhere,
       (e) => e.image.file,
       (e) => {
         'title': e.title,
         'location': e.location,
+        // whenWhere is JSONB and the API spreads each item through, so the
+        // dress code needs no backend change (web, 2026-12).
+        'dressCode': e.dressCode,
         'description': e.description,
         'date': e.date,
         'time': e.time,
@@ -423,6 +496,9 @@ class WeddingWebsiteApi {
       },
     );
     fields['whenWhere'] = jsonEncode(whenWhere.json);
+    if (whenWhere.indexes.isNotEmpty) {
+      fields['whenWhereImageIndexes'] = jsonEncode(whenWhere.indexes);
+    }
 
     // Existing gallery URLs travel as a JSON array; new gallery files go
     // under the `gallery` field, unordered (the source does not reorder
@@ -431,6 +507,16 @@ class WeddingWebsiteApi {
       draft.galleryImages
           .where((g) => g.file == null && (g.existingUrl ?? '').isNotEmpty)
           .map((g) => g.existingUrl)
+          .toList(),
+    );
+
+    // The kept slider photos as one JSON field that is always sent, so an
+    // empty slider (every photo removed) can be told apart from "not sent".
+    // The repeated `sliderImages` parts below stay for older servers.
+    fields['sliderImagesKept'] = jsonEncode(
+      draft.sliderImages
+          .where((s) => s.file == null && (s.existingUrl ?? '').isNotEmpty)
+          .map((s) => s.existingUrl)
           .toList(),
     );
 
@@ -470,9 +556,33 @@ class WeddingWebsiteApi {
     },
   };
 
+  /// Keeps the entries in the couple's order and records which entry each
+  /// uploaded file belongs to — `buildWithImageIndexes` in
+  /// `WeddingWebsiteForm.jsx`.
+  _Reordered<T> _withImageIndexes<T>(
+    List<T> items,
+    File? Function(T) fileOf,
+    Map<String, dynamic> Function(T) jsonOf,
+  ) {
+    final json = <Map<String, dynamic>>[];
+    final files = <File>[];
+    final indexes = <int>[];
+    for (var i = 0; i < items.length; i++) {
+      json.add(jsonOf(items[i]));
+      final file = fileOf(items[i]);
+      if (file != null) {
+        files.add(file);
+        indexes.add(i);
+      }
+    }
+    return _Reordered(json: json, files: files, indexes: indexes);
+  }
+
   /// Puts entries with a new file first, matching `reorderWithFilesFirst` in
   /// `WeddingWebsiteForm.jsx` — the comment there says this keeps an
   /// index-based backend's uploaded files aligned with the right JSON entry.
+  /// Unused since 2026-12-11 (see [_withImageIndexes]); kept for reference.
+  // ignore: unused_element
   _Reordered<T> _reorderFilesFirst<T>(
     List<T> items,
     File? Function(T) fileOf,
@@ -502,8 +612,11 @@ class _MultipartParts {
 }
 
 class _Reordered<T> {
-  const _Reordered({required this.json, required this.files});
+  const _Reordered({required this.json, required this.files, this.indexes = const []});
 
   final List<Map<String, dynamic>> json;
   final List<File> files;
+
+  /// Position of the entry each of [files] belongs to.
+  final List<int> indexes;
 }

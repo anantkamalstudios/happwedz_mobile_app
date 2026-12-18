@@ -191,7 +191,8 @@ class _CabSearchFormState extends State<CabSearchForm> {
   }
 
   Future<void> _search() async {
-    FocusScope.of(context).unfocus();
+    // FocusScope.of(context).unfocus(); // left the field in the page's focus history, so it refocused (keyboard up) when the next picker/page closed
+    FocusManager.instance.primaryFocus?.unfocus();
     final problem = _problem();
     if (problem != null) {
       setState(() => _error = problem);
@@ -241,6 +242,18 @@ class _CabSearchFormState extends State<CabSearchForm> {
                 label: Text(type.label),
                 selected: _journeyType == type,
                 selectedColor: AppColors.pinkSurface,
+                // The theme's selected-chip text is white (made for a solid
+                // pink chip); on this pale pink the selected label was
+                // nearly invisible.
+                labelStyle: AppText.labelSm.copyWith(
+                  color: _journeyType == type
+                      ? AppColors.primary
+                      : AppColors.textPrimary,
+                  fontWeight: _journeyType == type
+                      ? FontWeight.w600
+                      : FontWeight.w500,
+                ),
+                checkmarkColor: AppColors.primary,
                 onSelected: (_) => setState(() => _journeyType = type),
               ),
           ],
@@ -807,9 +820,34 @@ class _CabResultsPageState extends State<CabResultsPage> {
     }
   }
 
+  /// The classes that can carry the group searched for (the web's `groups`
+  /// after `cabFits`). The supplier no longer filters on group size
+  /// (2026-12-11), so it is applied here and the screen can say why a car is
+  /// missing instead of showing a blank page.
+  List<List<CabQuote>> get _groups => _allGroups
+      .where(
+        (g) => cabFits(
+          g.first,
+          passengers: _query.passengers,
+          bags: _query.bags,
+        ),
+      )
+      .toList();
+
+  /// Seats in the largest car on the route, or null when none says.
+  int? get _largestSeats {
+    int? best;
+    for (final g in _allGroups) {
+      final seats = g.first.seats;
+      if (seats > 0 && (best == null || seats > best)) best = seats;
+    }
+    return best;
+  }
+
   /// A cab class is one card; its quotes cheapest first, the classes by
-  /// their cheapest — the web's `groups`.
-  List<List<CabQuote>> get _groups {
+  /// their cheapest — the web's `allGroups`.
+  // List<List<CabQuote>> get _groups {
+  List<List<CabQuote>> get _allGroups {
     final byClass = <String, List<CabQuote>>{};
     for (final q in _result?.quotes ?? const <CabQuote>[]) {
       byClass.putIfAbsent(cabClassKey(q), () => <CabQuote>[]).add(q);
@@ -923,7 +961,8 @@ class _CabResultsPageState extends State<CabResultsPage> {
           children: [
             Text(
               '${q.originLabel} → ${q.destinationLabel}',
-              style: AppText.cardTitle,
+              // style: AppText.cardTitle, // white on the pink app bar
+              style: AppText.cardTitle.copyWith(color: Colors.white),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
             ),
@@ -931,7 +970,8 @@ class _CabResultsPageState extends State<CabResultsPage> {
               '${formatCabDateTime(q.pickupAt)}'
               '${q.returnAt == null ? '' : ' · Return ${formatCabDateTime(q.returnAt!)}'}'
               ' · $pax Pax, ${q.bags} Bag${q.bags == 1 ? '' : 's'}',
-              style: AppText.caption,
+              // style: AppText.caption, // white on the pink app bar
+              style: AppText.caption.copyWith(color: Colors.white70),
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
             ),
@@ -992,8 +1032,11 @@ class _CabResultsPageState extends State<CabResultsPage> {
       );
     }
 
+    final allGroups = _allGroups;
     final groups = _groups;
-    if (groups.isEmpty) {
+    final pax = _query.passengers < 1 ? 1 : _query.passengers;
+    final bags = _query.bags < 0 ? 0 : _query.bags;
+    if (allGroups.isEmpty) {
       return EmptyState(
         title: 'No cabs available for this route.',
         message: 'Try a different pick-up time or nearby location.',
@@ -1002,6 +1045,26 @@ class _CabResultsPageState extends State<CabResultsPage> {
         onAction: _editSearch,
       );
     }
+    if (groups.isEmpty) {
+      // The web's two "nothing fits" messages.
+      final largest = _largestSeats;
+      final message = largest != null && largest < pax
+          ? 'No single cab on this route seats $pax. The largest available '
+                'takes $largest passenger${largest == 1 ? '' : 's'} — book two '
+                'cars, or lower the group size to see what is on offer.'
+          : 'None of the ${allGroups.length} cab'
+                '${allGroups.length == 1 ? '' : 's'} on this route has room '
+                'for $pax with $bags bag${bags == 1 ? '' : 's'}. Try fewer '
+                'bags or a second car.';
+      return EmptyState(
+        title: 'No cab fits your group',
+        message: message,
+        icon: Icons.local_taxi_outlined,
+        actionLabel: 'Modify search',
+        onAction: _editSearch,
+      );
+    }
+    final hiddenCount = allGroups.length - groups.length;
 
     final route = _result?.routeDetails;
     final from = firstNonEmpty([
@@ -1037,6 +1100,15 @@ class _CabResultsPageState extends State<CabResultsPage> {
                 TextSpan(text: from, style: AppText.bodyStrong),
                 const TextSpan(text: ' to '),
                 TextSpan(text: to, style: AppText.bodyStrong),
+                if (hiddenCount > 0)
+                  TextSpan(
+                    text:
+                        ' · $hiddenCount smaller option'
+                        '${hiddenCount == 1 ? '' : 's'} hidden, too little '
+                        'room for $pax'
+                        '${bags > 0 ? ' and $bags bag${bags == 1 ? '' : 's'}' : ''}',
+                    style: AppText.caption,
+                  ),
               ],
             ),
           ),
@@ -1223,8 +1295,11 @@ class _CabCard extends StatelessWidget {
                         ),
                         MetaChip(
                           icon: Icons.luggage_rounded,
-                          label:
-                              '${quote.luggage > 0 ? quote.luggage : '-'} bags',
+                          // label:
+                          //     '${quote.luggage >= 0 ? quote.luggage : '-'} bags',
+                          label: quote.luggage == 1
+                              ? '1 bag'
+                              : '${quote.luggage >= 0 ? quote.luggage : '-'} bags',
                         ),
                       ],
                     ),

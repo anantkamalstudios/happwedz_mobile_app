@@ -426,16 +426,16 @@ class _BudgetPageState extends State<BudgetPage> {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Expanded(child: _summaryItem('Estimated Budget', totalEstimated, Colors.blue)),
-              Expanded(child: _summaryItem('Total Spent', totalSpent, Colors.orange)),
+              _summaryItem('Estimated Budget', totalEstimated, Colors.blue),
+              _summaryItem('Total Spent', totalSpent, Colors.orange),
             ],
           ),
           const SizedBox(height: 20),
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Expanded(child: _summaryItem('Remaining', remaining, Colors.green)),
-              Expanded(child: _summaryItem('Final Cost', totalFinalCost, Colors.pink)),
+              _summaryItem('Remaining', remaining, Colors.green),
+              _summaryItem('Final Cost', totalFinalCost, Colors.pink),
             ],
           ),
         ],
@@ -453,8 +453,6 @@ class _BudgetPageState extends State<BudgetPage> {
         Text(
           title == 'Paid %' ? '${value.toStringAsFixed(1)}%' : '₹${value.toStringAsFixed(0)}',
           style: TextStyle(color: color, fontWeight: FontWeight.bold, fontSize: 20),
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
         ),
       ],
     );
@@ -467,6 +465,22 @@ class _BudgetPageState extends State<BudgetPage> {
         padding: const EdgeInsets.all(40),
         decoration: _cardStyle(),
         child: const Center(child: Text('No expenses yet')),
+      );
+    }
+
+    // 2026-12-17: with only estimates entered every final cost is 0, and
+    // 0 / 0 drew "NaN%" slices. Say what's missing instead.
+    if (totalFinalCost <= 0) {
+      return Container(
+        margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+        padding: const EdgeInsets.all(40),
+        decoration: _cardStyle(),
+        child: const Center(
+          child: Text(
+            'Add a final cost to an expense to see the breakdown',
+            textAlign: TextAlign.center,
+          ),
+        ),
       );
     }
 
@@ -608,17 +622,10 @@ class _BudgetPageState extends State<BudgetPage> {
               children: [
                 DropdownButtonFormField<int>(
                   value: selectedCat >= 0 ? selectedCat : null,
-                  isExpanded: true,
                   items: categories
                       .asMap()
                       .entries
-                      .map((e) => DropdownMenuItem(
-                            value: e.key,
-                            child: Text(
-                              e.value.name,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ))
+                      .map((e) => DropdownMenuItem(value: e.key, child: Text(e.value.name)))
                       .toList(),
                   onChanged: (v) {
                     setState(() {
@@ -645,15 +652,8 @@ class _BudgetPageState extends State<BudgetPage> {
                     }
                     return DropdownButtonFormField<int>(
                       value: subcats.any((s) => s.id == selectedSubcatId) ? selectedSubcatId : null,
-                      isExpanded: true,
                       items: subcats
-                          .map((s) => DropdownMenuItem(
-                                value: s.id,
-                                child: Text(
-                                  s.name,
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                              ))
+                          .map((s) => DropdownMenuItem(value: s.id, child: Text(s.name)))
                           .toList(),
                       onChanged: subcats.isEmpty
                           ? null

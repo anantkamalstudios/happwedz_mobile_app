@@ -17,6 +17,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../core/config/api_config.dart';
 import '../core/core.dart';
+import '../notifications/push_service.dart';
 
 /// Opens the quick-inquiry sheet. Works signed out.
 Future<void> showQuickInquirySheet(
@@ -169,6 +170,10 @@ class _QuickInquiryFormState extends State<QuickInquiryForm> {
       _phone.clear();
       _dateDisplay.clear();
       _eventDate = null;
+
+      // After the first enquiry: a useful moment to ask for notifications,
+      // so the vendor's reply can reach the user.
+      PushService.instance.askPermission();
 
       if (widget.onSent != null) {
         widget.onSent!();

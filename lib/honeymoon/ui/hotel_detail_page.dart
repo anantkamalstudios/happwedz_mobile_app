@@ -9,7 +9,6 @@ library;
 
 import 'package:flutter/material.dart';
 import 'package:share_plus/share_plus.dart';
-import '../../core/services/share_helper.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -213,7 +212,7 @@ class _HotelDetailPageState extends State<HotelDetailPage> {
   }
 
   void _share() {
-    shareSafely(context,
+    SharePlus.instance.share(
       ShareParams(
         text: 'Check out ${widget.hotel.name} on HappyWedz',
         subject: widget.hotel.name,
@@ -379,7 +378,8 @@ class _HotelDetailPageState extends State<HotelDetailPage> {
     final groups = _groups;
 
     return CustomScrollView(
-      physics: const BouncingScrollPhysics(),
+      // physics: const BouncingScrollPhysics(),
+      physics: const ClampingScrollPhysics(), // no white gap on overscroll
       slivers: [
         SliverToBoxAdapter(child: _buildHero()),
         SliverPadding(

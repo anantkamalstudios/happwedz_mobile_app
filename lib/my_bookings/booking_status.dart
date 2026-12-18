@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 
 import '../core/core.dart';
+import '../honeymoon/models/booking_models.dart'
+    show TravelBooking, TravelProduct;
 
 /// One status vocabulary for the six booking sources.
 ///
@@ -59,6 +61,11 @@ const Map<String, ({String label, StatusTone tone})> _statusMeta = {
   // state rather than "Confirmed": a confirmed order and one already in your
   // hands are not the same news.
   'delivered': (label: 'Delivered', tone: StatusTone.ok),
+  // Paying the vendor directly, outside Razorpay. Green, like the other
+  // states where the money question is settled.
+  'paid': (label: 'Paid', tone: StatusTone.ok),
+  // Agreed, a plan chosen, nothing paid yet.
+  'plan_selected': (label: 'Plan Selected', tone: StatusTone.info),
   'pending': (label: 'Pending', tone: StatusTone.warn),
   'processing': (label: 'Processing', tone: StatusTone.info),
   'hold': (label: 'On Hold', tone: StatusTone.info),
@@ -74,6 +81,11 @@ const Map<StatusSource, Map<String, String>> _maps = {
     'REPLIED': 'replied',
     'BOOKED': 'booked',
     'ACCEPTED': 'booked',
+    // As the web's bookingStatus.js: these reached the app and were in no
+    // list, so a declined or paid quote fell through to a grey "Unknown".
+    'PAID': 'paid',
+    'PLAN_SELECTED': 'plan_selected',
+    'DECLINED': 'cancelled',
     'CANCELLED': 'cancelled',
     'CANCELED': 'cancelled',
     'REJECTED': 'cancelled',
@@ -142,6 +154,9 @@ const Map<StatusSource, Map<String, String>> _maps = {
 
 /// Where the generic display label loses information the user needs.
 const Map<StatusSource, Map<String, String>> _labelOverrides = {
+  // Shares the cancelled pill, but a vendor turning a request down is not
+  // the couple calling it off, and should not read as "Cancelled".
+  StatusSource.quotation: {'DECLINED': 'Declined'},
   StatusSource.hotel: {
     'PAYMENT_SUCCESS': 'Awaiting Voucher',
     'BOOK_FAILED_AFTER_PAYMENT': 'Failed After Payment',
@@ -214,7 +229,8 @@ List<StatusFilter> buildStatusFilters<T>(
     counts[key] = (counts[key] ?? 0) + 1;
   }
 
-  final canonical = _canonicalFilters[set] ?? _canonicalFilters[FilterSet.travel]!;
+  final canonical =
+      _canonicalFilters[set] ?? _canonicalFilters[FilterSet.travel]!;
   final extra = counts.keys.where((k) => !canonical.contains(k));
 
   return [
@@ -226,4 +242,26 @@ List<StatusFilter> buildStatusFilters<T>(
         count: counts[key] ?? 0,
       ),
   ];
+}
+
+/// The My Trips pill/header status, read the same way as the My Bookings
+/// panels (and the web's bookingStatus.js).
+///
+/// `TravelBooking.isConfirmed` treats anything containing SUCCESS as
+/// confirmed, so a hotel that was paid but not yet confirmed by the hotel
+/// (`PAYMENT_SUCCESS`) showed a green "Confirmed". The web shows
+/// "Awaiting Voucher" for it, and a red pill for the failed states.
+extension TravelBookingDisplayStatus on TravelBooking {
+  BookingStatus get displayStatus {
+    final source = switch (product) {
+      TravelProduct.flight => StatusSource.flight,
+      TravelProduct.hotel => StatusSource.hotel,
+      TravelProduct.cab => StatusSource.cab,
+      TravelProduct.insurance => StatusSource.insurance,
+    };
+    // Kept from the old pill: a refund on the payment side also reads as
+    // cancelled even when the booking status itself was not updated.
+    if (isCancelled) return normalizeStatus('CANCELLED', source);
+    return normalizeStatus(status, source);
+  }
 }

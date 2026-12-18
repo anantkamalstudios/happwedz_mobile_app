@@ -67,6 +67,19 @@ String _entryImageUrl(dynamic value) {
 List<String> _imageUrlList(dynamic value) =>
     asList(value).map(_imageUrlOf).where((s) => s.isNotEmpty).toList();
 
+/// "18/01/2027" — the web's `formatDate` (utils/dateFormat.js). A plain
+/// "2027-01-18" is read as a local date so it never shifts a day; a full
+/// UTC stamp is shown in local time. Anything unparseable is returned as is.
+String formatWeddingDate(String raw) {
+  final value = raw.trim();
+  if (value.isEmpty) return '';
+  final parsed = DateTime.tryParse(value);
+  if (parsed == null) return value;
+  final d = parsed.toLocal();
+  String two(int n) => n.toString().padLeft(2, '0');
+  return '${two(d.day)}/${two(d.month)}/${d.year}';
+}
+
 // ---------------------------------------------------------------------------
 // Templates (src/templates/index.js — TEMPLATE_LIST)
 // ---------------------------------------------------------------------------
@@ -123,6 +136,7 @@ class WeddingWebsiteSummary {
     this.websiteUrl = '',
     this.brideName = '',
     this.groomName = '',
+    this.coverImage = '',
   });
 
   final String id;
@@ -132,6 +146,11 @@ class WeddingWebsiteSummary {
   final String websiteUrl;
   final String brideName;
   final String groomName;
+
+  /// The card picture, picked like the web's `getCoverImage`: first slider
+  /// image, then first gallery image, then the bride's photo, then the
+  /// groom's. Empty when the site has none.
+  final String coverImage;
 
   factory WeddingWebsiteSummary.fromJson(dynamic json) {
     final map = json is Map ? json : const {};
@@ -155,7 +174,25 @@ class WeddingWebsiteSummary {
         _get(map['groomData'], 'name'),
         _get(map['groomData'], 'title'),
       ]),
+      coverImage: _coverImageOf(map),
     );
+  }
+
+  static String _coverImageOf(Map map) {
+    List<String> images(String liveKey, String oldKey) {
+      final live = _imageUrlList(map[liveKey]);
+      return live.isNotEmpty ? live : _imageUrlList(map[oldKey]);
+    }
+
+    final slider = images('slider', 'sliderImages');
+    if (slider.isNotEmpty) return slider.first;
+    final gallery = images('gallery', 'galleryImages');
+    if (gallery.isNotEmpty) return gallery.first;
+    for (final key in ['brideData', 'bride', 'groomData', 'groom']) {
+      final url = _entryImageUrl(map[key]);
+      if (url.isNotEmpty) return url;
+    }
+    return '';
   }
 }
 
@@ -239,6 +276,8 @@ class WeddingPartyMember {
 }
 
 /// One "When & Where" event (ceremony, reception, …) — `whenWhere[]`.
+/// Shown as "Event Flow" since 2026-12-11 (web parity); the data key is
+/// still `whenWhere`.
 class WhenWhereEvent {
   const WhenWhereEvent({
     this.title = '',
@@ -247,6 +286,7 @@ class WhenWhereEvent {
     this.date = '',
     this.time = '',
     this.imageUrl = '',
+    this.dressCode = '',
   });
 
   final String title;
@@ -255,6 +295,9 @@ class WhenWhereEvent {
   final String date;
   final String time;
   final String imageUrl;
+
+  /// Optional dress code for the event (`dressCode`, older `dress_code`).
+  final String dressCode;
 
   factory WhenWhereEvent.fromJson(dynamic json) {
     final map = json is Map ? json : const {};
@@ -265,6 +308,7 @@ class WhenWhereEvent {
       date: asString(map['date']),
       time: asString(map['time']),
       imageUrl: _entryImageUrl(map),
+      dressCode: firstNonEmpty([map['dressCode'], map['dress_code']]),
     );
   }
 }
@@ -286,12 +330,17 @@ class WeddingWebsiteDetail {
     this.loveStory = const [],
     this.weddingParty = const [],
     this.whenWhere = const [],
+    this.isPublishedOrUnknown = true,
   });
 
   final String id;
   final WeddingWebsiteTemplate template;
   final String weddingDate;
   final bool isPublished;
+
+  /// [isPublished], but true when the record does not carry the field —
+  /// the web's `isPublished !== false`.
+  final bool isPublishedOrUnknown;
   final String websiteUrl;
   final WeddingPerson bride;
   final WeddingPerson groom;
@@ -318,6 +367,7 @@ class WeddingWebsiteDetail {
       template: WeddingWebsiteTemplateX.fromId(asString(map['templateId'])),
       weddingDate: asString(map['weddingDate']),
       isPublished: asBool(map['isPublished']),
+      isPublishedOrUnknown: asBool(map['isPublished'], fallback: true),
       websiteUrl: asString(map['websiteUrl']),
       bride: WeddingPerson.fromEitherKey(map, 'bride'),
       groom: WeddingPerson.fromEitherKey(map, 'groom'),
@@ -403,6 +453,7 @@ class WhenWhereDraft {
     this.date = '',
     this.time = '',
     this.image = const DraftImage(),
+    this.dressCode = '',
   });
 
   String title;
@@ -411,6 +462,7 @@ class WhenWhereDraft {
   String date;
   String time;
   DraftImage image;
+  String dressCode;
 
   factory WhenWhereDraft.fromDetail(WhenWhereEvent w) => WhenWhereDraft(
     title: w.title,
@@ -419,6 +471,7 @@ class WhenWhereDraft {
     date: w.date,
     time: w.time,
     image: w.imageUrl.isEmpty ? const DraftImage() : DraftImage.existing(w.imageUrl),
+    dressCode: w.dressCode,
   );
 }
 

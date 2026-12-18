@@ -678,9 +678,13 @@ class AllReviewsPage extends StatelessWidget {
     return Scaffold(
       backgroundColor: AppColors.background,
       appBar: AppBar(
-        backgroundColor: AppColors.background,
+        // backgroundColor: AppColors.background,
+        // Moments+ style pink bar.
+        backgroundColor: Colors.transparent,
+        flexibleSpace: const BrandAppBarBackground(),
+        foregroundColor: Colors.white,
         elevation: 0,
-        title: Text('Reviews of $vendorName', style: AppText.pageTitle),
+        title: Text('Reviews of $vendorName', style: AppText.pageTitle.copyWith(color: Colors.white)),
       ),
       body: ListView.separated(
         padding: const EdgeInsets.all(AppSpacing.lg),

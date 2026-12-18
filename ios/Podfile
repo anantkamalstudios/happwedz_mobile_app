@@ -1,3 +1,8 @@
+# FlutterFire plugins ask for Firebase iOS SDK 12.19.3 (firebase_core 4.15.2), but the
+# FirebaseAnalytics pod is only published on CocoaPods up to 12.19.0, so `pod install` fails.
+# Pin the SDK that actually exists for every Firebase pod. Remove once 12.19.3 is on trunk.
+$FirebaseSDKVersion = '12.19.0'
+
 # Uncomment this line to define a global platform for your project
 platform :ios, '15.0'
 

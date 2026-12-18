@@ -329,7 +329,8 @@ class _BusinessClaimFormState extends State<BusinessClaimForm> {
 
   Future<void> _submit() async {
     if (_submitting) return;
-    FocusScope.of(context).unfocus();
+    // FocusScope.of(context).unfocus(); // left the field in the page's focus history, so it refocused (keyboard up) when the next picker/page closed
+    FocusManager.instance.primaryFocus?.unfocus();
 
     final error = validateClaimForm(_formData);
     if (error != null) {

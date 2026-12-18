@@ -10,7 +10,6 @@ library;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:share_plus/share_plus.dart';
-import '../../core/services/share_helper.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/core.dart';
@@ -21,13 +20,9 @@ typedef EinviteImageExporter = Future<List<Uint8List>> Function();
 
 /// Hands rendered card pages to the system share sheet — on a phone that is
 /// both "download" (save to Photos/Files) and "send" (WhatsApp etc.).
-Future<void> shareEinviteImages(
-  BuildContext context,
-  List<Uint8List> images,
-  String cardName,
-) {
+Future<void> shareEinviteImages(List<Uint8List> images, String cardName) {
   final base = _fileBase(cardName);
-  return shareSafely(context,
+  return SharePlus.instance.share(
     ShareParams(
       files: [
         for (var i = 0; i < images.length; i++)
@@ -101,7 +96,7 @@ class _EinviteShareSheetState extends State<EinviteShareSheet> {
     final opened = await _launch(uri);
     if (!opened && mounted) {
       // No WhatsApp: fall back to whatever the phone can share with.
-      await shareSafely(context, ShareParams(text: message));
+      await SharePlus.instance.share(ShareParams(text: message));
     }
   }
 
@@ -126,7 +121,7 @@ class _EinviteShareSheetState extends State<EinviteShareSheet> {
   }
 
   Future<void> _shareLink() async {
-    await shareSafely(context,
+    await SharePlus.instance.share(
       ShareParams(
         text: "You're invited! View our wedding invitation: $_url",
         subject: widget.cardName,
@@ -141,7 +136,7 @@ class _EinviteShareSheetState extends State<EinviteShareSheet> {
     try {
       final images = await export();
       if (images.isEmpty) throw StateError('no pages rendered');
-      await shareEinviteImages(context, images, widget.cardName);
+      await shareEinviteImages(images, widget.cardName);
     } catch (e) {
       debugPrint('[EinviteShareSheet] image export failed: $e');
       if (mounted) {

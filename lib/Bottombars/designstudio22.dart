@@ -4722,8 +4722,11 @@ class _VisualDesignScreenState extends State<VisualDesignScreen> {
   List<CategoryModel> apiCategories = [];
   List<List<Brand>> apiBrandsByCategory = [];
 
-  final String baseUrl = '${ApiConfig.baseUrl}/ai/api';
-  final String productsApi = '${ApiConfig.baseUrl}/ai/api/products/filter_products?category=MAKEUP';
+  // final String baseUrl = '${ApiConfig.baseUrl}/ai/api';
+  // final String productsApi = '${ApiConfig.baseUrl}/ai/api/products/filter_products?category=MAKEUP';
+  // The try-on service lives on the website host (api.* answers 404).
+  final String baseUrl = ApiConfig.makeupAiBaseUrl;
+  final String productsApi = '${ApiConfig.makeupAiBaseUrl}/products/filter_products?category=MAKEUP';
 
   Timer? _debounceApply;
 

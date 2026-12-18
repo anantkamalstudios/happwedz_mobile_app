@@ -67,6 +67,15 @@ class FlightSearchForm extends StatefulWidget {
   /// the new results replace that screen instead of stacking on top of it.
   final bool replaceResults;
 
+  /// `GET /Flight_booking/popular-routes`, shared by every form for the rest
+  /// of the session once it has succeeded. A failure is not kept, so the
+  /// next form asks again.
+  static Future<List<({FlightLocation from, FlightLocation to})>>?
+      _popularRoutesRequest;
+
+  @visibleForTesting
+  static void debugResetPopularRoutes() => _popularRoutesRequest = null;
+
   @override
   State<FlightSearchForm> createState() => _FlightSearchFormState();
 }
@@ -98,12 +107,44 @@ class _FlightSearchFormState extends State<FlightSearchForm> {
   /// The web's "Recent Searches" — last six one-way / round-trip searches.
   List<FlightSearchQuery> _recent = const [];
 
+  /// Popular routes, shown as chips that fill From and To. Empty — and the
+  /// row hidden — until the endpoint returns some (it 404s as of 2026-12-12).
+  List<({FlightLocation from, FlightLocation to})> _popularRoutes = const [];
+
   @override
   void initState() {
     super.initState();
     final initial = widget.initialQuery ?? FlightSearchStore.lastForm;
     if (initial != null) _apply(initial);
     if (!widget.replaceResults) _loadRecent();
+    _loadPopularRoutes();
+  }
+
+  Future<void> _loadPopularRoutes() async {
+    final request = FlightSearchForm._popularRoutesRequest ??=
+        widget.api.fetchPopularRoutes();
+    try {
+      final routes = await request;
+      if (mounted && routes.isNotEmpty) {
+        setState(() => _popularRoutes = routes.take(8).toList());
+      }
+    } catch (e) {
+      // Optional extra: the form works the same without it.
+      debugPrint('Popular routes unavailable: $e');
+      if (identical(FlightSearchForm._popularRoutesRequest, request)) {
+        FlightSearchForm._popularRoutesRequest = null;
+      }
+    }
+  }
+
+  /// A popular-route chip: fills From and To. The dates stay the
+  /// traveller's to pick, so nothing is searched yet.
+  void _applyPopularRoute(({FlightLocation from, FlightLocation to}) route) {
+    setState(() {
+      _from = route.from;
+      _to = route.to;
+      _routeError = null;
+    });
   }
 
   @override
@@ -675,7 +716,8 @@ class _FlightSearchFormState extends State<FlightSearchForm> {
 
   Future<void> _search() async {
     if (_submitting) return;
-    FocusScope.of(context).unfocus();
+    // FocusScope.of(context).unfocus(); // left the field in the page's focus history, so it refocused (keyboard up) when the next picker/page closed
+    FocusManager.instance.primaryFocus?.unfocus();
     if (!_validate()) return;
 
     final query = _toQuery();
@@ -864,6 +906,14 @@ class _FlightSearchFormState extends State<FlightSearchForm> {
             onTap: () => _pickLocation(isOrigin: false),
             errorText: _routeError,
           ),
+          if (_popularRoutes.isNotEmpty) ...[
+            const SizedBox(height: AppSpacing.md),
+            _PopularRoutes(
+              routes: _popularRoutes,
+              selected: (from: _from?.code, to: _to?.code),
+              onPick: _submitting ? null : _applyPopularRoute,
+            ),
+          ],
           const SizedBox(height: AppSpacing.lg),
 
           const FieldLabel('Travel dates'),
@@ -1009,6 +1059,80 @@ class _FlightSearchFormState extends State<FlightSearchForm> {
               onSearch: () => _runRecent(q),
             ),
         ],
+      ],
+    );
+  }
+}
+
+/// "Popular routes": one chip per route ("DEL → BOM"); tapping fills From
+/// and To. The chip matching the current From/To is highlighted.
+class _PopularRoutes extends StatelessWidget {
+  const _PopularRoutes({
+    required this.routes,
+    required this.selected,
+    required this.onPick,
+  });
+
+  final List<({FlightLocation from, FlightLocation to})> routes;
+  final ({String? from, String? to}) selected;
+  final ValueChanged<({FlightLocation from, FlightLocation to})>? onPick;
+
+  String _place(FlightLocation l) =>
+      l.city.isNotEmpty ? l.city : (l.name.isNotEmpty ? l.name : l.code);
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      key: const ValueKey('flight.popularRoutes'),
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text('Popular routes', style: AppText.caption),
+        const SizedBox(height: AppSpacing.xs),
+        Wrap(
+          spacing: AppSpacing.sm,
+          runSpacing: AppSpacing.sm,
+          children: [
+            for (final r in routes)
+              Builder(
+                builder: (context) {
+                  final active = selected.from == r.from.code &&
+                      selected.to == r.to.code;
+                  return Tooltip(
+                    message: '${_place(r.from)} to ${_place(r.to)}',
+                    child: Pressable(
+                      onTap: onPick == null ? null : () => onPick!(r),
+                      borderRadius: AppRadii.rPill,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: AppSpacing.md,
+                          vertical: AppSpacing.xs,
+                        ),
+                        decoration: BoxDecoration(
+                          color: active
+                              ? AppColors.pinkSurface
+                              : AppColors.surface,
+                          borderRadius: AppRadii.rPill,
+                          border: Border.all(
+                            color:
+                                active ? AppColors.primary : AppColors.divider,
+                          ),
+                        ),
+                        child: Text(
+                          '${r.from.code} → ${r.to.code}',
+                          style: AppText.buttonSm.copyWith(
+                            color: active
+                                ? AppColors.primary
+                                : AppColors.textSecondary,
+                          ),
+                        ),
+                      ),
+                    ),
+                  );
+                },
+              ),
+          ],
+        ),
       ],
     );
   }
@@ -1740,7 +1864,8 @@ class _FlightResultsPageState extends State<FlightResultsPage> {
                 _pickingReturn
                     ? '${_to.code} → ${_from.code}'
                     : '${_from.code} → ${_to.code}',
-                style: AppText.cardTitle,
+                // style: AppText.cardTitle, // white on the pink app bar
+                style: AppText.cardTitle.copyWith(color: Colors.white),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
               ),
@@ -1753,7 +1878,8 @@ class _FlightResultsPageState extends State<FlightResultsPage> {
                     ? formatTripDate(_query.departure)
                     : '${formatTripDate(_query.departure)} – '
                           '${formatTripDate(_query.returnDate)}',
-                style: AppText.caption,
+                // style: AppText.caption, // white on the pink app bar
+                style: AppText.caption.copyWith(color: Colors.white70),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
               ),

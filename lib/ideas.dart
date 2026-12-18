@@ -1,4 +1,5 @@
 import 'blog/blog_list_view.dart';
+import 'ideas_real_weddings.dart';
 import 'photography/photo_ideas_view.dart';
 import 'dart:convert';
 
@@ -55,9 +56,25 @@ class _IdeasState extends State<Ideas> with TickerProviderStateMixin {
       initialIndex: widget.initialSubTabIndex, // 👈 set controller to same index
       // _tabController = TabController(length: 3, vsync: this);
     );
-    _tabController.addListener(() {
-      setState(() {}); // 👈 rebuilds when switching tabs
+    // _tabController.addListener(() {
+    //   setState(() {}); // 👈 rebuilds when switching tabs
+    // });
+    // 2026-12-17: a swipe changed the page but not _selectedSubTabIndex, so
+    // the underline stayed on the old tab. Keep both in step.
+    // _tabController.addListener(() {
+    //   if (_selectedSubTabIndex == _tabController.index) return;
+    //   setState(() => _selectedSubTabIndex = _tabController.index);
+    // });
+    // The controller's index only changes once the swipe has settled, so the
+    // underline lagged. Follow the page position instead: the underline
+    // moves as soon as the swipe passes halfway.
+    _tabController.animation!.addListener(() {
+      final index = _tabController.animation!.value.round();
+      if (index == _selectedSubTabIndex) return;
+      setState(() => _selectedSubTabIndex = index);
     });
+    // Keeps the "+" button (it reads _tabController.index) in step.
+    _tabController.addListener(() => setState(() {}));
 
     _storiesFuture = fetchStories();
   }
@@ -225,7 +242,12 @@ class _IdeasState extends State<Ideas> with TickerProviderStateMixin {
                     // The website's blog list: search, "I am looking for"
                     // filters, 6-per-page pagination, full article on tap.
                     const BlogListView(),
-                    _buildRealWeddingsTab(),
+                    // _buildRealWeddingsTab(),
+                    // The website's real-wedding listing: search plus City /
+                    // Culture / Theme filters (RealWeddings.jsx).
+                    RealWeddingsListView(
+                      cardBuilder: _buildRealWeddingCardPreview,
+                    ),
                   ],
                 ),
 
@@ -585,42 +607,44 @@ class _IdeasState extends State<Ideas> with TickerProviderStateMixin {
 //     );
 //   }
 
-  Widget _buildRealWeddingsTab() {
-    return FutureBuilder<List<RealWedding>>(
-      future: fetchRealWeddings(),
-      builder: (context, snapshot) {
-        if (snapshot.connectionState == ConnectionState.waiting) {
-          return Skeletons.listCards(count: 3, height: 240);
-        } else if (snapshot.hasError) {
-          return Center(child: Text('Error: ${snapshot.error}'));
-        } else if (!snapshot.hasData || snapshot.data!.isEmpty) {
-          return Center(child: Text('No weddings found'));
-        }
-
-        final weddings = snapshot.data!;
-
-        return ListView.separated(
-          padding: EdgeInsets.symmetric(horizontal: 16, vertical: 16),
-          itemCount: weddings.length,
-          separatorBuilder: (_, __) => SizedBox(height: 16),
-          itemBuilder: (context, index) {
-            final wedding = weddings[index];
-            return GestureDetector(
-              onTap: () {
-                Navigator.push(
-                  context,
-                  MaterialPageRoute(
-                    builder: (_) => RealWeddingDetailPage(wedding: wedding),
-                  ),
-                );
-              },
-              child: _buildRealWeddingCardPreview(wedding),
-            );
-          },
-        );
-      },
-    );
-  }
+  // Replaced by RealWeddingsListView (ideas_real_weddings.dart), which adds
+  // the website's filters and loads once instead of on every rebuild.
+  // Widget _buildRealWeddingsTab() {
+  //   return FutureBuilder<List<RealWedding>>(
+  //     future: fetchRealWeddings(),
+  //     builder: (context, snapshot) {
+  //       if (snapshot.connectionState == ConnectionState.waiting) {
+  //         return Skeletons.listCards(count: 3, height: 240);
+  //       } else if (snapshot.hasError) {
+  //         return Center(child: Text('Error: ${snapshot.error}'));
+  //       } else if (!snapshot.hasData || snapshot.data!.isEmpty) {
+  //         return Center(child: Text('No weddings found'));
+  //       }
+  //
+  //       final weddings = snapshot.data!;
+  //
+  //       return ListView.separated(
+  //         padding: EdgeInsets.symmetric(horizontal: 16, vertical: 16),
+  //         itemCount: weddings.length,
+  //         separatorBuilder: (_, __) => SizedBox(height: 16),
+  //         itemBuilder: (context, index) {
+  //           final wedding = weddings[index];
+  //           return GestureDetector(
+  //             onTap: () {
+  //               Navigator.push(
+  //                 context,
+  //                 MaterialPageRoute(
+  //                   builder: (_) => RealWeddingDetailPage(wedding: wedding),
+  //                 ),
+  //               );
+  //             },
+  //             child: _buildRealWeddingCardPreview(wedding),
+  //           );
+  //         },
+  //       );
+  //     },
+  //   );
+  // }
 
   Widget _buildStoryCard(String title, String date, String description, String imageUrl, VoidCallback onTap) {
     return GestureDetector(
@@ -1703,6 +1727,13 @@ class RealWedding {
   final DateTime createdAt;
   final DateTime updatedAt;
 
+  /// Culture names (`cultures`, a JSON list or comma list; older rows use
+  /// `culture`). The website's culture filter uses the first one.
+  final List<String> cultures;
+
+  /// The website's `normalizeWedding().culture` (RealWeddings.jsx).
+  String get culture => cultures.isNotEmpty ? cultures.first : '';
+
   RealWedding({
     required this.id,
     required this.title,
@@ -1734,6 +1765,7 @@ class RealWedding {
     required this.userEmail,
     required this.createdAt,
     required this.updatedAt,
+    this.cultures = const [],
   });
 
   factory RealWedding.fromJson(Map<String, dynamic> json) {
@@ -1829,7 +1861,31 @@ class RealWedding {
       updatedAt: json['updated_at'] != null
           ? DateTime.tryParse(json['updated_at']) ?? DateTime.now()
           : DateTime.now(),
+      cultures: _parseCultures(json['cultures'] ?? json['culture']),
     );
+  }
+
+  /// Mirrors the website: a JSON list, else a comma-separated string, else
+  /// a single name.
+  static List<String> _parseCultures(dynamic value) {
+    if (value == null) return const [];
+    List<dynamic> raw;
+    if (value is List) {
+      raw = value;
+    } else {
+      final text = value.toString().trim();
+      if (text.isEmpty) return const [];
+      try {
+        final decoded = jsonDecode(text);
+        raw = decoded is List ? decoded : [text];
+      } catch (_) {
+        raw = text.split(',');
+      }
+    }
+    return raw
+        .map((e) => (e ?? '').toString().trim())
+        .where((e) => e.isNotEmpty && e != 'null')
+        .toList();
   }
 
 }

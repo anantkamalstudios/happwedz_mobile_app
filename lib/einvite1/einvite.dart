@@ -13,7 +13,6 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
-import '../core/services/share_helper.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:webview_flutter/webview_flutter.dart';
@@ -22,7 +21,9 @@ import 'package:webview_flutter/webview_flutter.dart';
 import 'dart:typed_data';
 
 import 'data/einvite_design.dart';
-import 'ui/einvite_editor_screen.dart';
+import 'ui/catalog/einvite_card_detail_screen.dart';
+import 'ui/catalog/einvite_catalog_screen.dart';
+// import 'ui/einvite_editor_screen.dart'; // template tiles now open the design page first
 import 'ui/einvite_my_cards_screen.dart';
 import 'ui/einvite_page_view.dart';
 
@@ -786,8 +787,12 @@ class EInvitationScreen extends StatelessWidget {
       backgroundColor: const Color(0xFFF7F7F9),
       appBar: AppBar(
         elevation: 0,
+        // backgroundColor: Colors.transparent,
+        // Moments+ style pink bar.
         backgroundColor: Colors.transparent,
-        foregroundColor: Colors.black87,
+        flexibleSpace: const BrandAppBarBackground(),
+        // foregroundColor: Colors.black87,
+        foregroundColor: Colors.white,
         title: const Text(
           'Create Your E-Invitation',
           style: TextStyle(fontWeight: FontWeight.w700),
@@ -936,11 +941,16 @@ class WeddingWebsiteCard extends StatelessWidget {
                 ),
               ),
 
+              // Title and subtitle are now bounded on the right: unbounded,
+              // the subtitle ran under the "Click to Select" chip.
               Positioned(
                 left: 14,
+                right: 14,
                 bottom: 40,
                 child: Text(
                   item["title"]!,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
                     color: Colors.white,
                     fontSize: 20,
@@ -949,31 +959,76 @@ class WeddingWebsiteCard extends StatelessWidget {
                 ),
               ),
 
+              // Positioned(
+              //   left: 14,
+              //   right: 124, // clear of the "Click to Select" chip
+              //   bottom: 18,
+              //   child: Text(
+              //     item["subtitle"]!,
+              //     maxLines: 1,
+              //     overflow: TextOverflow.ellipsis,
+              //     style: const TextStyle(
+              //       color: Colors.white70,
+              //       fontSize: 13,
+              //     ),
+              //   ),
+              // ),
+
+              // Positioned(
+              //   right: 14,
+              //   bottom: 14,
+              //   child: Container(
+              //     padding: EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+              //     decoration: BoxDecoration(
+              //       color: Colors.white.withValues(alpha: 0.9),
+              //       borderRadius: BorderRadius.circular(8),
+              //     ),
+              //     child: Text(
+              //       "Click to Select",
+              //       style: TextStyle(fontSize: 12, color: Colors.black87),
+              //     ),
+              //   ),
+              // ),
+              // At the large phone font the chip grew past the fixed 124px gap
+              // and sat on top of the subtitle. Lay them out in one Row instead.
               Positioned(
                 left: 14,
-                bottom: 18,
-                child: Text(
-                  item["subtitle"]!,
-                  style: const TextStyle(
-                    color: Colors.white70,
-                    fontSize: 13,
-                  ),
-                ),
-              ),
-
-              Positioned(
                 right: 14,
                 bottom: 14,
-                child: Container(
-                  padding: EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                  decoration: BoxDecoration(
-                    color: Colors.white.withValues(alpha: 0.9),
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: Text(
-                    "Click to Select",
-                    style: TextStyle(fontSize: 12, color: Colors.black87),
-                  ),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    Expanded(
+                      child: Padding(
+                        padding: const EdgeInsets.only(bottom: 4),
+                        child: Text(
+                          item["subtitle"]!,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: Colors.white70,
+                            fontSize: 13,
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 4,
+                      ),
+                      decoration: BoxDecoration(
+                        color: Colors.white.withValues(alpha: 0.9),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: const Text(
+                        "Click to Select",
+                        maxLines: 1,
+                        style: TextStyle(fontSize: 12, color: Colors.black87),
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ],
@@ -1024,20 +1079,54 @@ class EInviteCard {
 
 
 final einviteProvider = FutureProvider<List<EInviteCard>>((ref) async {
-  final url = Uri.parse('${ApiConfig.apiBase}/einvites/cards');
-  final res = await http.get(url);
+  // final url = Uri.parse('${ApiConfig.apiBase}/einvites/cards');
+  // final res = await http.get(url);
+  //
+  // if (res.statusCode != 200) {
+  //   throw Exception("Failed to load E-Invite cards");
+  // }
+  //
+  // final body = jsonDecode(res.body);
+  //
+  // if (body['success'] != true) {
+  //   throw Exception("API returned success: false");
+  // }
+  //
+  // final List rawData = body['data'];
 
-  if (res.statusCode != 200) {
-    throw Exception("Failed to load E-Invite cards");
-  }
+  // CLIENT FIX (2026-12-11, "more e-invites"): the catalogue is paged
+  // (`pagination.totalPages`, 50 per page by default) and the app only ever
+  // read page 1, so designs past the 50th would never have shown. Every page
+  // is read now (capped at 20) so new designs added from the admin panel
+  // appear in the app. Only 4 designs are live today: more need uploading.
+  final List rawData = [];
+  var page = 1;
+  var totalPages = 1;
+  do {
+    final url = Uri.parse(
+      '${ApiConfig.apiBase}/einvites/cards?page=$page&limit=50',
+    );
+    final res = await http.get(url);
 
-  final body = jsonDecode(res.body);
+    if (res.statusCode != 200) {
+      if (rawData.isNotEmpty) break; // keep what was already loaded
+      throw Exception("Failed to load E-Invite cards");
+    }
 
-  if (body['success'] != true) {
-    throw Exception("API returned success: false");
-  }
+    final body = jsonDecode(res.body);
 
-  final List rawData = body['data'];
+    if (body['success'] != true) {
+      if (rawData.isNotEmpty) break;
+      throw Exception("API returned success: false");
+    }
+
+    final data = body['data'];
+    if (data is List) rawData.addAll(data);
+    final pagination = body['pagination'];
+    final pages = pagination is Map ? pagination['totalPages'] : null;
+    totalPages = pages is num ? pages.toInt() : 1;
+    page++;
+  } while (page <= totalPages && page <= 20);
 
   final List<EInviteCard> cards = rawData.map((item) {
     // The backend already returns absolute `api.happywedz.com` URLs — the
@@ -1104,11 +1193,22 @@ class CategoryCard extends StatelessWidget {
     final cardWidth = MediaQuery.of(context).size.width * 0.62;
 
     return GestureDetector(
+      // onTap: () {
+      //   Navigator.push(
+      //     context,
+      //     MaterialPageRoute(
+      //       builder: (_) => TemplateListByTypeScreen(cardType: item["type"]!, title: item["title"]!),
+      //     ),
+      //   );
+      // },
+      // 2026-12 port: the web's catalogue (/einvites/category/:type) —
+      // server-side culture/theme/price filters, sort, search and paging,
+      // instead of downloading every design and filtering on the phone.
       onTap: () {
         Navigator.push(
           context,
           MaterialPageRoute(
-            builder: (_) => TemplateListByTypeScreen(cardType: item["type"]!, title: item["title"]!),
+            builder: (_) => EinviteCatalogScreen(initialCardType: item["type"]!),
           ),
         );
       },
@@ -1257,11 +1357,25 @@ class EInviteTemplateCard extends StatelessWidget {
         // The old `EditorScreen` placed design-version-2 fields as pixels
         // and saved only to this phone; the current editor matches the
         // website and saves to the customer's account.
+        // onTap: () {
+        //   Navigator.push(
+        //     context,
+        //     MaterialPageRoute(
+        //       builder: (_) => EinviteEditorScreen(cardId: item.id),
+        //     ),
+        //   );
+        // },
+        // As on the web, a design opens its own page first
+        // (/einvites/card/:slug), and "Customise" leads to the editor.
         onTap: () {
+          final slug = '${item.raw['slug'] ?? ''}';
           Navigator.push(
             context,
             MaterialPageRoute(
-              builder: (_) => EinviteEditorScreen(cardId: item.id),
+              builder: (_) => EinviteCardDetailScreen(
+                idOrSlug: slug.isNotEmpty ? slug : item.id,
+                initialCard: item.raw.isEmpty ? null : item.raw,
+              ),
             ),
           );
         },
@@ -2031,7 +2145,7 @@ class _DraftListScreenState extends State<DraftListScreen> {
 
                       // AUDIT FIX (deprecation): `Share.shareXFiles` is
                       // deprecated in share_plus 12.
-                      shareSafely(context,
+                      SharePlus.instance.share(
                         ShareParams(
                           files: [XFile(file.path)],
                           text: "My Invitation Card",
@@ -2142,7 +2256,7 @@ class FinalPreviewScreen extends StatelessWidget {
                     _actionButton(Icons.share, "Share", () {
                       // AUDIT FIX (deprecation): `Share.shareXFiles` is
                       // deprecated in share_plus 12.
-                      shareSafely(context,
+                      SharePlus.instance.share(
                         ShareParams(
                           files: [
                             XFile.fromData(cardBytes, mimeType: "image/png"),

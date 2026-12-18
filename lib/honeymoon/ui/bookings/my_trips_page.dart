@@ -18,6 +18,8 @@ import 'package:flutter/material.dart';
 import 'package:open_filex/open_filex.dart';
 
 import '../../../core/core.dart';
+import '../../../my_bookings/booking_status.dart'
+    show TravelBookingDisplayStatus, StatusToneStyle;
 import '../../data/honeymoon_api.dart';
 import '../../models/booking_models.dart';
 import '../../models/cab_models.dart';
@@ -92,9 +94,17 @@ class _MyTripsPageState extends State<MyTripsPage>
           controller: _tabs,
           isScrollable: true,
           tabAlignment: TabAlignment.start,
-          labelColor: AppColors.primary,
-          unselectedLabelColor: AppColors.textSecondary,
-          indicatorColor: AppColors.primary,
+          // labelColor: AppColors.primary,
+          // unselectedLabelColor: AppColors.textSecondary,
+          // indicatorColor: AppColors.primary,
+          // The bar is now the pink Moments+ style, so tabs go white.
+          labelColor: Colors.white,
+          unselectedLabelColor: Colors.white70,
+          indicatorColor: Colors.white,
+          indicator: const UnderlineTabIndicator(
+            borderSide: BorderSide(color: Colors.white, width: 2.5),
+            insets: EdgeInsets.symmetric(horizontal: 4),
+          ),
           indicatorSize: TabBarIndicatorSize.label,
           labelStyle: AppText.label,
           unselectedLabelStyle: AppText.label,
@@ -259,6 +269,12 @@ class _BookingsTabState extends State<_BookingsTab>
                   label: Text(label),
                   selected: _hotelStatus == value,
                   selectedColor: AppColors.pinkSurface,
+                  // Theme gives selected chips white text (meant for the dark pink
+                  // fill); on this light pink fill it was unreadable.
+                  labelStyle: AppText.labelSm.copyWith(
+                    color: (_hotelStatus == value) ? AppColors.primary : AppColors.textPrimary,
+                  ),
+                  checkmarkColor: AppColors.primary,
                   onSelected: (_) {
                     if (_hotelStatus == value) return;
                     setState(() => _hotelStatus = value);
@@ -342,6 +358,12 @@ class _BookingsTabState extends State<_BookingsTab>
             label: Text('All (${_bookings.length})'),
             selected: _flightFilter == null,
             selectedColor: AppColors.pinkSurface,
+            // Theme gives selected chips white text (meant for the dark pink
+            // fill); on this light pink fill it was unreadable.
+            labelStyle: AppText.labelSm.copyWith(
+              color: (_flightFilter == null) ? AppColors.primary : AppColors.textPrimary,
+            ),
+            checkmarkColor: AppColors.primary,
             onSelected: (_) => setState(() => _flightFilter = null),
           ),
           for (final k in keys) ...[
@@ -350,6 +372,12 @@ class _BookingsTabState extends State<_BookingsTab>
               label: Text('${label(k)} (${counts[k] ?? 0})'),
               selected: _flightFilter == k,
               selectedColor: AppColors.pinkSurface,
+              // Theme gives selected chips white text (meant for the dark pink
+              // fill); on this light pink fill it was unreadable.
+              labelStyle: AppText.labelSm.copyWith(
+                color: (_flightFilter == k) ? AppColors.primary : AppColors.textPrimary,
+              ),
+              checkmarkColor: AppColors.primary,
               onSelected: (_) => setState(() => _flightFilter = k),
             ),
           ],
@@ -404,6 +432,12 @@ class _BookingsTabState extends State<_BookingsTab>
             label: Text('All (${_bookings.length})'),
             selected: _insuranceFilter == null,
             selectedColor: AppColors.pinkSurface,
+            // Theme gives selected chips white text (meant for the dark pink
+            // fill); on this light pink fill it was unreadable.
+            labelStyle: AppText.labelSm.copyWith(
+              color: (_insuranceFilter == null) ? AppColors.primary : AppColors.textPrimary,
+            ),
+            checkmarkColor: AppColors.primary,
             onSelected: (_) => setState(() => _insuranceFilter = null),
           ),
           for (final k in keys) ...[
@@ -412,6 +446,12 @@ class _BookingsTabState extends State<_BookingsTab>
               label: Text('${label(k)} (${counts[k] ?? 0})'),
               selected: _insuranceFilter == k,
               selectedColor: AppColors.pinkSurface,
+              // Theme gives selected chips white text (meant for the dark pink
+              // fill); on this light pink fill it was unreadable.
+              labelStyle: AppText.labelSm.copyWith(
+                color: (_insuranceFilter == k) ? AppColors.primary : AppColors.textPrimary,
+              ),
+              checkmarkColor: AppColors.primary,
               onSelected: (_) => setState(() => _insuranceFilter = k),
             ),
           ],
@@ -454,6 +494,12 @@ class _BookingsTabState extends State<_BookingsTab>
             label: Text('All (${_bookings.length})'),
             selected: _cabFilter == null,
             selectedColor: AppColors.pinkSurface,
+            // Theme gives selected chips white text (meant for the dark pink
+            // fill); on this light pink fill it was unreadable.
+            labelStyle: AppText.labelSm.copyWith(
+              color: (_cabFilter == null) ? AppColors.primary : AppColors.textPrimary,
+            ),
+            checkmarkColor: AppColors.primary,
             onSelected: (_) => setState(() => _cabFilter = null),
           ),
           for (final k in keys) ...[
@@ -462,6 +508,12 @@ class _BookingsTabState extends State<_BookingsTab>
               label: Text('${label(k)} (${counts[k] ?? 0})'),
               selected: _cabFilter == k,
               selectedColor: AppColors.pinkSurface,
+              // Theme gives selected chips white text (meant for the dark pink
+              // fill); on this light pink fill it was unreadable.
+              labelStyle: AppText.labelSm.copyWith(
+                color: (_cabFilter == k) ? AppColors.primary : AppColors.textPrimary,
+              ),
+              checkmarkColor: AppColors.primary,
               onSelected: (_) => setState(() => _cabFilter = k),
             ),
           ],
@@ -991,14 +1043,17 @@ class _StatusPill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final (label, color) = booking.isCancelled
-        ? ('Cancelled', AppColors.error)
-        : booking.isConfirmed
-        ? ('Confirmed', AppColors.successDark)
-        : (
-            booking.status.isEmpty ? 'Pending' : _titleCase(booking.status),
-            AppColors.warning,
-          );
+    // final (label, color) = booking.isCancelled
+    //     ? ('Cancelled', AppColors.error)
+    //     : booking.isConfirmed
+    //     ? ('Confirmed', AppColors.successDark)
+    //     : (
+    //         booking.status.isEmpty ? 'Pending' : _titleCase(booking.status),
+    //         AppColors.warning,
+    //       );
+    final status = booking.displayStatus;
+    final label = status.label;
+    final color = status.tone.color;
 
     return Container(
       constraints: const BoxConstraints(maxWidth: 104),
@@ -1022,11 +1077,12 @@ class _StatusPill extends StatelessWidget {
     );
   }
 
-  static String _titleCase(String value) {
-    final cleaned = value.replaceAll('_', ' ').toLowerCase().trim();
-    if (cleaned.isEmpty) return 'Pending';
-    return '${cleaned[0].toUpperCase()}${cleaned.substring(1)}';
-  }
+  // Unused since the pill reads booking.displayStatus.
+  // static String _titleCase(String value) {
+  //   final cleaned = value.replaceAll('_', ' ').toLowerCase().trim();
+  //   if (cleaned.isEmpty) return 'Pending';
+  //   return '${cleaned[0].toUpperCase()}${cleaned.substring(1)}';
+  // }
 }
 
 class _Meta extends StatelessWidget {

@@ -1,9 +1,13 @@
 /// ShaadiAI — the wedding-planning assistant ported from `ShaadiAI.jsx`.
 ///
-/// This is a different feature from the already-ported Genie chat
-/// (`lib/ai_chat_screen/`, `lib/Bottombars/GenieScreen.dart`) despite both
-/// being "AI chat" — different backend host, different endpoints, and this
-/// one carries quiz/budget/vendor-comparison results inline.
+/// AUDIT FIX: an earlier pass here assumed this was a different feature from
+/// `lib/ai_chat_screen/` ("ShaadiAi Assistant") because the two used
+/// different backend hosts. That was wrong — `ai_chat_screen.dart`'s host
+/// (ported from the old `Genie.jsx`/`shaadiai.happywedz.com`) turned out to
+/// be dead with no replacement, so that screen now calls this same `/ai/chat`
+/// endpoint via `ShaadiAiApi`/`ShaadiChatMessage` too. This screen additionally
+/// carries the quiz/budget/vendor-comparison inline results the other one
+/// doesn't surface.
 library;
 
 import 'package:flutter/material.dart';
@@ -308,8 +312,7 @@ class _ShaadiAiScreenState extends State<ShaadiAiScreen> {
     if (type == ShaadiFeatureType.personalityQuiz &&
         result is PersonalityQuizResult) {
       await ShaadiAiStorage.savePersonalityProfile(result);
-      if (!mounted) return;
-      setState(() => _recommendationsLens = result.recommendationsLens);
+      if (mounted) setState(() => _recommendationsLens = result.recommendationsLens);
     }
 
     setState(() {
@@ -366,7 +369,6 @@ class _ShaadiAiScreenState extends State<ShaadiAiScreen> {
 
   Future<void> _handleDeleteChat(String id) async {
     await ShaadiAiStorage.deleteChat(id);
-    if (!mounted) return;
     if (_activeChatId == id) {
       setState(() {
         _messages = [_initialMessage()];
@@ -385,11 +387,16 @@ class _ShaadiAiScreenState extends State<ShaadiAiScreen> {
     Navigator.push(
       context,
       AnimatedPageRoute(
-        page: VendorDetailsScreen(
-          service: {
-            'vendor': {'id': vendorId},
-          },
-        ),
+        // `vendor_id` from /ai/chat is the listing (vendor-service) id — the
+        // web opens /details/info/{vendor_id}, which fetches
+        // /vendor-services/{id}. VendorDetailsScreen reads service['id'];
+        // nested under 'vendor' it found no id and showed a failed page.
+        // page: VendorDetailsScreen(
+        //   service: {
+        //     'vendor': {'id': vendorId},
+        //   },
+        // ),
+        page: VendorDetailsScreen(service: {'id': vendorId}),
         style: PageTransitionStyle.slideRight,
       ),
     );

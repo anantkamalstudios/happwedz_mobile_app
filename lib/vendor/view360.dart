@@ -279,7 +279,12 @@ class _Vendor360ScreenState extends State<Vendor360Screen> {
     }
     if (_error != null) {
       return Scaffold(
-        appBar: AppBar(title: Text(_title)),
+        appBar: AppBar(
+          // Moments+ style pink bar (theme default was a white bar).
+          backgroundColor: Colors.transparent,
+          flexibleSpace: const BrandAppBarBackground(),
+          title: Text(_title),
+        ),
         body: ErrorState(error: _error, onRetry: _fetch),
       );
     }

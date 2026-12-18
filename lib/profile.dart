@@ -6,7 +6,7 @@ import 'package:http/http.dart' as http;
 import 'authservice.dart';
 import 'core/config/api_config.dart';
 import 'core/core.dart';
-import 'guestlist/guestlist.dart';
+// import 'guestlist/guestlist.dart'; // unused since 2026-12-17
 import 'main.dart';
 
 
@@ -301,7 +301,8 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
       return;
     }
 
-    FocusScope.of(context).unfocus();
+    // FocusScope.of(context).unfocus(); // left the field in the page's focus history, so it refocused (keyboard up) when the next picker/page closed
+    FocusManager.instance.primaryFocus?.unfocus();
 
     final loggedIn = await ensureLoggedIn(
       context,
@@ -369,21 +370,27 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
           // ✅ CHECK PROFILE COMPLETION
           final complete = await _isProfileComplete();
 
+          // if (complete && mounted) {
+          //   // AUDIT FIX (authentication bypass): this used to be
+          //   // `pushAndRemoveUntil(..., (route) => false)`, which wiped the
+          //   // *first* route as well — and the first route is `AuthGate`, the
+          //   // widget that owns the signed-in/signed-out decision. Once it was
+          //   // gone, `signOutToLogin()`'s `popUntil(isFirst)` had nothing to
+          //   // unwind, so logging out left the user sitting inside a protected
+          //   // screen. Pushing normally keeps AuthGate at the root of the stack.
+          //   Navigator.push(
+          //     context,
+          //     AnimatedPageRoute(
+          //       page: const GuestListDashboard(),
+          //       style: PageTransitionStyle.fade,
+          //     ),
+          //   );
+          // }
+          // 2026-12-17: every caller (Home header, chat's "Go to Profile",
+          // Guest List's "Add details") pushes this screen and waits for it to
+          // come back, so return to it instead of opening Guest List.
           if (complete && mounted) {
-            // AUDIT FIX (authentication bypass): this used to be
-            // `pushAndRemoveUntil(..., (route) => false)`, which wiped the
-            // *first* route as well — and the first route is `AuthGate`, the
-            // widget that owns the signed-in/signed-out decision. Once it was
-            // gone, `signOutToLogin()`'s `popUntil(isFirst)` had nothing to
-            // unwind, so logging out left the user sitting inside a protected
-            // screen. Pushing normally keeps AuthGate at the root of the stack.
-            Navigator.push(
-              context,
-              AnimatedPageRoute(
-                page: const GuestListDashboard(),
-                style: PageTransitionStyle.fade,
-              ),
-            );
+            Navigator.pop(context, true);
           }
         } else {
           if (!mounted) return;
@@ -499,7 +506,8 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
 
                 Expanded(
                   child: SingleChildScrollView(
-                    physics: const BouncingScrollPhysics(),
+                    // physics: const BouncingScrollPhysics(),
+                    physics: const ClampingScrollPhysics(), // no white gap on overscroll
                     padding: EdgeInsets.fromLTRB(
                       AppSpacing.lg,
                       AppSpacing.lg,

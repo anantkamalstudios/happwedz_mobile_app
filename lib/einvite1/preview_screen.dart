@@ -4,7 +4,6 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
-import '../core/services/share_helper.dart';
 
 class PreviewScreen extends StatelessWidget {
   final Uint8List bytes;
@@ -24,7 +23,7 @@ class PreviewScreen extends StatelessWidget {
               child: Row(
                 children: [
                   ElevatedButton.icon(
-                    onPressed: () async => await _shareImage(context, bytes),
+                    onPressed: () async => await _shareImage(bytes),
                     icon: const Icon(Icons.share),
                     label: const Text('Share'),
                   ),
@@ -52,14 +51,14 @@ class PreviewScreen extends StatelessWidget {
     );
   }
 
-  Future<void> _shareImage(BuildContext context, Uint8List bytes) async {
+  Future<void> _shareImage(Uint8List bytes) async {
     final tmp = await getTemporaryDirectory();
     final file = File("${tmp.path}/invite.png");
     await file.writeAsBytes(bytes);
 
     // AUDIT FIX (deprecation): `Share.shareXFiles` is deprecated in
     // share_plus 12.
-    await shareSafely(context,
+    await SharePlus.instance.share(
       ShareParams(
         files: [XFile(file.path)],
         text: "My HappyWedz Invite 💖",

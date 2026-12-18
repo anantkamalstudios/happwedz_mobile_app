@@ -45,6 +45,11 @@ class ApiConfig {
   /// few minutes (dlib CNN face comparison), so callers need a long timeout.
   static const String movmentPlusAiBaseUrl = 'https://www.happywedz.com/ai/api';
 
+  /// Makeup try-on service. Backend (2026-12-14): use the website host —
+  /// `api.happywedz.com/ai/api` answers 404. Paths: /images,
+  /// /products/filter_products, /images/apply-makeup, /images/<id>.
+  static const String makeupAiBaseUrl = 'https://www.happywedz.com/ai/api';
+
   /// SharedPreferences key the rest of the app stores the JWT under.
   static const String authTokenKey = 'auth_token';
 }

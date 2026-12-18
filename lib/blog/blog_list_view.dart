@@ -14,6 +14,12 @@ import 'blog_article_page.dart';
 ///   with it) and "Select Date" (post date), applied on the loaded list.
 /// * 6 cards per page with numbered pagination (hidden while showing search
 ///   results). Opening a search result reports `increment-search`.
+/// * Category (Header.jsx Blog menu → Blog.jsx): a chip row of the "Browse by
+///   Category" topics plus "More topics" for the Popular Sections and Most
+///   Searched groups. Picking one reloads from
+///   `/blogs/all?categoryId=&type=`; search and the filters above then work
+///   on that category's list (the server search is not category-aware, so it
+///   is skipped while a category is picked).
 class BlogListView extends StatefulWidget {
   const BlogListView({super.key, this.api});
 
@@ -41,10 +47,47 @@ class _BlogListViewState extends State<BlogListView> {
   int _page = 1;
   bool _showFilters = false;
 
+  List<BlogCategory> _categories = const [];
+  BlogCategory? _category; // null = All
+  int _loadRequest = 0;
+
   @override
   void initState() {
     super.initState();
     _load();
+    _loadCategories();
+  }
+
+  Future<void> _loadCategories() async {
+    try {
+      final cats = await _api.fetchCategories();
+      if (mounted) setState(() => _categories = cats);
+    } catch (_) {
+      // Optional: without categories the list works as before.
+    }
+  }
+
+  void _selectCategory(BlogCategory? c) {
+    if (_category?.id == c?.id) return;
+    _debounce?.cancel();
+    ++_searchRequest;
+    setState(() {
+      _category = c;
+      _page = 1;
+      _searchResults = const [];
+      _searching = false;
+    });
+    _load();
+  }
+
+  Future<void> _openCategorySheet() async {
+    FocusScope.of(context).unfocus();
+    final picked = await AppBottomSheet.show<_CategoryPick>(
+      context,
+      title: 'Blog topics',
+      child: _CategorySheet(categories: _categories, selected: _category),
+    );
+    if (picked != null && mounted) _selectCategory(picked.category);
   }
 
   @override
@@ -55,19 +98,41 @@ class _BlogListViewState extends State<BlogListView> {
     super.dispose();
   }
 
+  // Future<void> _load() async {
+  //   setState(() {
+  //     _loading = true;
+  //     _error = null;
+  //   });
+  //   try {
+  //     final blogs = await _api.fetchAll();
+  //     if (!mounted) return;
+  //     setState(() => _blogs = blogs);
+  //   } catch (e) {
+  //     if (mounted) setState(() => _error = e);
+  //   } finally {
+  //     if (mounted) setState(() => _loading = false);
+  //   }
+  // }
   Future<void> _load() async {
+    final request = ++_loadRequest;
+    final category = _category;
     setState(() {
       _loading = true;
       _error = null;
     });
     try {
-      final blogs = await _api.fetchAll();
-      if (!mounted) return;
+      final blogs = await _api.fetchAll(category: category);
+      if (!mounted || request != _loadRequest) return;
       setState(() => _blogs = blogs);
     } catch (e) {
-      if (mounted) setState(() => _error = e);
+      if (!mounted || request != _loadRequest) return;
+      // A failed category load must not keep showing another list.
+      setState(() {
+        _error = e;
+        if (category != null) _blogs = const [];
+      });
     } finally {
-      if (mounted) setState(() => _loading = false);
+      if (mounted && request == _loadRequest) setState(() => _loading = false);
     }
   }
 
@@ -76,7 +141,8 @@ class _BlogListViewState extends State<BlogListView> {
     setState(() => _page = 1);
     final q = value.trim();
     final request = ++_searchRequest;
-    if (q.length < 2) {
+    // if (q.length < 2) {
+    if (q.length < 2 || _category != null) {
       setState(() {
         _searchResults = const [];
         _searching = false;
@@ -97,8 +163,12 @@ class _BlogListViewState extends State<BlogListView> {
     });
   }
 
+  // bool get _showingSearchResults =>
+  //     _searchResults.isNotEmpty && _search.text.trim().length >= 2;
   bool get _showingSearchResults =>
-      _searchResults.isNotEmpty && _search.text.trim().length >= 2;
+      _category == null &&
+      _searchResults.isNotEmpty &&
+      _search.text.trim().length >= 2;
 
   List<BlogSummary> get _filtered {
     final q = _search.text.toLowerCase();
@@ -146,13 +216,17 @@ class _BlogListViewState extends State<BlogListView> {
 
   @override
   Widget build(BuildContext context) {
-    if (_loading) {
+    // if (_loading) {
+    // Full skeleton only on the first load; a category switch keeps the
+    // search box and chips on screen with a progress bar instead.
+    if (_loading && _category == null && _blogs.isEmpty) {
       return Padding(
         padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
         child: Skeletons.listCards(count: 3, height: 280),
       );
     }
-    if (_error != null && _blogs.isEmpty) {
+    // if (_error != null && _blogs.isEmpty) {
+    if (_error != null && _blogs.isEmpty && _category == null) {
       return ErrorState(error: _error, onRetry: _load);
     }
 
@@ -181,14 +255,38 @@ class _BlogListViewState extends State<BlogListView> {
             onChanged: _onSearchChanged,
           ),
           const SizedBox(height: AppSpacing.sm),
+          if (_categories.isNotEmpty) ...[
+            _categoryChips(),
+            const SizedBox(height: AppSpacing.sm),
+          ],
           _filtersCard(),
           const SizedBox(height: AppSpacing.md),
-          if (_searching)
+          // if (_searching)
+          if (_searching || (_loading && _category != null))
             const Padding(
               padding: EdgeInsets.only(bottom: AppSpacing.md),
               child: LinearProgressIndicator(minHeight: 2),
             ),
-          if (items.isEmpty)
+          if (items.isEmpty && _loading)
+            const SizedBox.shrink()
+          else if (items.isEmpty && _error != null)
+            Padding(
+              padding: const EdgeInsets.only(top: AppSpacing.xxl),
+              child: ErrorState(error: _error, onRetry: _load),
+            )
+          else if (items.isEmpty && _category != null && _blogs.isEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: AppSpacing.xxl),
+              child: EmptyState(
+                icon: Icons.article_outlined,
+                title: 'No articles in this topic',
+                message: 'Nothing has been published under '
+                    '"${_category!.label}" yet.',
+                actionLabel: 'Show all articles',
+                onAction: () => _selectCategory(null),
+              ),
+            )
+          else if (items.isEmpty)
             Padding(
               padding: const EdgeInsets.only(top: AppSpacing.xxl),
               child: EmptyState(
@@ -209,6 +307,51 @@ class _BlogListViewState extends State<BlogListView> {
             _pagination(page, totalPages),
         ],
       ),
+    );
+  }
+
+  Widget _categoryChips() {
+    final browse =
+        _categories.where((c) => c.type == 'browse_by_category').toList();
+    final selected = _category;
+    final selectedOutsideRow =
+        selected != null && !browse.any((c) => c.id == selected.id);
+    final hasMore = _categories.length > browse.length;
+    return SizedBox(
+      height: 40,
+      child: ListView(
+        scrollDirection: Axis.horizontal,
+        children: [
+          // First, so the other topic groups stay discoverable however
+          // long the chip row gets.
+          if (hasMore || browse.isEmpty)
+            Padding(
+              padding: const EdgeInsets.only(right: AppSpacing.sm),
+              child: ActionChip(
+                avatar: const Icon(Icons.tune_rounded, size: 16, color: AppColors.primary),
+                label: Text(
+                  'More topics',
+                  style: AppText.label.copyWith(color: AppColors.primary),
+                ),
+                backgroundColor: AppColors.blush,
+                side: const BorderSide(color: AppColors.pinkSurfaceStrong),
+                onPressed: _openCategorySheet,
+                visualDensity: VisualDensity.compact,
+              ),
+            ),
+          _chip('All', selected == null, () => _selectCategory(null)),
+          if (selectedOutsideRow) _chip(selected.label, true, () {}),
+          for (final c in browse)
+            _chip(c.label, selected?.id == c.id, () => _selectCategory(c)),
+        ],
+      ),
+    );
+  }
+
+  Widget _chip(String label, bool selected, VoidCallback onTap) {
+    return Padding(
+      padding: const EdgeInsets.only(right: AppSpacing.sm),
+      child: _TopicChip(label: label, selected: selected, onTap: onTap),
     );
   }
 
@@ -335,6 +478,79 @@ class _BlogListViewState extends State<BlogListView> {
           const Icon(Icons.chevron_right_rounded, size: 20),
           page < totalPages ? () => setState(() => _page = page + 1) : null,
         ),
+      ],
+    );
+  }
+}
+
+class _TopicChip extends StatelessWidget {
+  const _TopicChip({required this.label, required this.selected, required this.onTap});
+
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return ChoiceChip(
+      label: Text(label),
+      selected: selected,
+      onSelected: (_) => onTap(),
+      selectedColor: AppColors.primary,
+      backgroundColor: Colors.white,
+      labelStyle: AppText.label.copyWith(
+        color: selected ? Colors.white : AppColors.textPrimary,
+      ),
+      side: BorderSide(color: selected ? AppColors.primary : AppColors.divider),
+      showCheckmark: false,
+      visualDensity: VisualDensity.compact,
+    );
+  }
+}
+
+/// Sheet result; a wrapper so "All" (null) can be told apart from dismissal.
+class _CategoryPick {
+  const _CategoryPick(this.category);
+  final BlogCategory? category;
+}
+
+/// Every topic, grouped as in the website's Blog menu.
+class _CategorySheet extends StatelessWidget {
+  const _CategorySheet({required this.categories, required this.selected});
+
+  final List<BlogCategory> categories;
+  final BlogCategory? selected;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        _TopicChip(
+          label: 'All articles',
+          selected: selected == null,
+          onTap: () => Navigator.pop(context, const _CategoryPick(null)),
+        ),
+        for (final entry in blogCategoryTypes.entries)
+          if (categories.any((c) => c.type == entry.key)) ...[
+            Padding(
+              padding: const EdgeInsets.only(top: AppSpacing.lg, bottom: AppSpacing.sm),
+              child: Text(entry.value, style: AppText.bodyStrong),
+            ),
+            Wrap(
+              spacing: AppSpacing.sm,
+              runSpacing: AppSpacing.xs,
+              children: [
+                for (final c in categories.where((c) => c.type == entry.key))
+                  _TopicChip(
+                    label: c.label,
+                    selected: selected?.id == c.id,
+                    onTap: () => Navigator.pop(context, _CategoryPick(c)),
+                  ),
+              ],
+            ),
+          ],
       ],
     );
   }

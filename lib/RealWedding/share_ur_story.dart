@@ -6,6 +6,7 @@
 // import 'package:flutter/material.dart';
 
 import '../core/core.dart';
+import '../main.dart' show requireAuthentication;
 import '../core/config/api_config.dart';
 import '../core/services/vendor_visibility.dart';
 // import 'package:image_picker/image_picker.dart';
@@ -1911,6 +1912,101 @@ class _ShareWeddingStoryState extends State<ShareWeddingStory> {
 
   List<String> vendorTypes = [];
 
+  /// Local-only draft, matching the web's `localStorage` draft save — this
+  /// form has no server-side draft endpoint. Text/selections only; photos
+  /// aren't restorable across sessions so are intentionally excluded.
+  static const String _draftPrefsKey = 'real_wedding_story_draft';
+
+  Map<String, dynamic> _draftSnapshot() => {
+    'currentStep': currentStep,
+    'title': titleCtrl.text,
+    'slug': slugCtrl.text,
+    'weddingDate': weddingDateCtrl.text,
+    'country': selectedCountry,
+    'city': cityCtrl.text,
+    'selectedVenues': selectedVenues,
+    'brideName': brideNameCtrl.text,
+    'brideBio': brideBioCtrl.text,
+    'groomName': groomNameCtrl.text,
+    'groomBio': groomBioCtrl.text,
+    'story': storyCtrl.text,
+    'events': events,
+    'vendors': vendors,
+    'weddingThemes': weddingThemesCtrl.text,
+    'additionalCredits': additionalCredits,
+    'brideOutfit': brideOutfitCtrl.text,
+    'groomOutfit': groomOutfitCtrl.text,
+    'specialMoments': specialMomentsCtrl.text,
+    'photographer': photographerCtrl.text,
+    'makeup': makeupCtrl.text,
+    'decor': decorCtrl.text,
+    'isFeatured': isFeatured,
+  };
+
+  Future<void> _saveDraftLocally() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_draftPrefsKey, jsonEncode(_draftSnapshot()));
+      if (!mounted) return;
+      AppSnackbar.info(context, "Draft saved on this device");
+    } catch (e) {
+      debugPrint("❌ Draft save failed: $e");
+      if (!mounted) return;
+      AppSnackbar.error(context, "Couldn't save the draft. Please try again.");
+    }
+  }
+
+  Future<void> _restoreDraftIfAny() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_draftPrefsKey);
+      if (raw == null) return;
+      final draft = jsonDecode(raw) as Map<String, dynamic>;
+
+      titleCtrl.text = draft['title'] ?? '';
+      slugCtrl.text = draft['slug'] ?? '';
+      weddingDateCtrl.text = draft['weddingDate'] ?? '';
+      cityCtrl.text = draft['city'] ?? '';
+      brideNameCtrl.text = draft['brideName'] ?? '';
+      brideBioCtrl.text = draft['brideBio'] ?? '';
+      groomNameCtrl.text = draft['groomName'] ?? '';
+      groomBioCtrl.text = draft['groomBio'] ?? '';
+      storyCtrl.text = draft['story'] ?? '';
+      weddingThemesCtrl.text = draft['weddingThemes'] ?? '';
+      brideOutfitCtrl.text = draft['brideOutfit'] ?? '';
+      groomOutfitCtrl.text = draft['groomOutfit'] ?? '';
+      specialMomentsCtrl.text = draft['specialMoments'] ?? '';
+      photographerCtrl.text = draft['photographer'] ?? '';
+      makeupCtrl.text = draft['makeup'] ?? '';
+      decorCtrl.text = draft['decor'] ?? '';
+
+      if (!mounted) return;
+      setState(() {
+        currentStep = (draft['currentStep'] as num?)?.toInt() ?? 1;
+        selectedCountry = draft['country'] as String?;
+        selectedVenues = List<String>.from(draft['selectedVenues'] ?? const []);
+        events = List<Map<String, dynamic>>.from(
+          (draft['events'] as List? ?? const []).map((e) => Map<String, dynamic>.from(e)),
+        );
+        vendors = List<Map<String, dynamic>>.from(
+          (draft['vendors'] as List? ?? const []).map((e) => Map<String, dynamic>.from(e)),
+        );
+        additionalCredits = List<Map<String, dynamic>>.from(
+          (draft['additionalCredits'] as List? ?? const []).map((e) => Map<String, dynamic>.from(e)),
+        );
+        isFeatured = draft['isFeatured'] == true;
+      });
+      AppSnackbar.info(context, "Restored your saved draft");
+    } catch (e) {
+      debugPrint("❌ Draft restore failed, discarding: $e");
+    }
+  }
+
+  Future<void> _clearSavedDraft() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove(_draftPrefsKey);
+  }
+
   // ----------------------------
   // initState / dispose / listeners
   // ----------------------------
@@ -1943,7 +2039,9 @@ class _ShareWeddingStoryState extends State<ShareWeddingStory> {
     titleCtrl.addListener(() {
       if (_slugEditedByUser) return;
       _settingSlugProgrammatically = true;
-      slugCtrl.text = titleCtrl.text;
+      // slugCtrl.text = titleCtrl.text;
+      // 2026-12-17: a URL slug, not the title as typed.
+      slugCtrl.text = storySlug(titleCtrl.text);
       _settingSlugProgrammatically = false;
     });
 
@@ -1951,6 +2049,8 @@ class _ShareWeddingStoryState extends State<ShareWeddingStory> {
       if (_settingSlugProgrammatically) return;
       _slugEditedByUser = true;
     });
+
+    _restoreDraftIfAny();
   }
 
   @override
@@ -2036,16 +2136,20 @@ class _ShareWeddingStoryState extends State<ShareWeddingStory> {
     return AppBar(
       elevation: 0,
       backgroundColor: Colors.transparent,
+      // Moments+ style pink bar (was transparent over the white page).
+      flexibleSpace: const BrandAppBarBackground(),
       centerTitle: true,
       title: const Text(
         "Share Your Wedding Story",
         style: TextStyle(
           fontSize: 20,
           fontWeight: FontWeight.w700,
-          color: Colors.black87,
+          // color: Colors.black87,
+          color: Colors.white,
         ),
       ),
-      iconTheme: const IconThemeData(color: Colors.black87),
+      // iconTheme: const IconThemeData(color: Colors.black87),
+      iconTheme: const IconThemeData(color: Colors.white),
     );
   }
 
@@ -2295,9 +2399,7 @@ class _ShareWeddingStoryState extends State<ShareWeddingStory> {
           // Save Draft
           _outlinedButton(
             label: "Save Draft",
-            onPressed: () {
-              AppSnackbar.info(context, "Draft saved locally");
-            },
+            onPressed: _saveDraftLocally,
           ),
 
           // Next or Submit button
@@ -2951,7 +3053,9 @@ class _ShareWeddingStoryState extends State<ShareWeddingStory> {
       Row(children: [
         Expanded(child: _styledTextField(label: "Bride's Outfit", hint: "Describe the bride's outfit", controller: brideOutfitCtrl)),
         const SizedBox(width: 12),
-        Expanded(child: _styledTextField(label: "Groom's Outfit", hint: "e.g. James Wilson", controller: groomOutfitCtrl)),
+        // Expanded(child: _styledTextField(label: "Groom's Outfit", hint: "e.g. James Wilson", controller: groomOutfitCtrl)),
+        // 2026-12-17: the hint was copied from the Groom's Name field.
+        Expanded(child: _styledTextField(label: "Groom's Outfit", hint: "Describe the groom's outfit", controller: groomOutfitCtrl)),
       ]),
       _styledTextField(label: "Special Moments", hint: "Share the most memorable moments from your wedding...", controller: specialMomentsCtrl, maxLines: 4),
     ]);
@@ -3032,12 +3136,22 @@ class _ShareWeddingStoryState extends State<ShareWeddingStory> {
     debugPrint("🟢 Starting wedding story submission...");
     final url = Uri.parse('${ApiConfig.apiBase}/realwedding');
 
+    // Guests can write the whole story (it is kept as a local draft); an
+    // account is only needed to publish it. Sign-in opens on top, so nothing
+    // typed is lost, and submission continues right after.
+    if (!await requireAuthentication(
+      context,
+      reason: 'Sign in to publish your wedding story.',
+    )) {
+      return;
+    }
+    if (!context.mounted) return;
+
     final prefs = await SharedPreferences.getInstance();
     final token = prefs.getString('auth_token');
 
     if (token == null || token.isEmpty) {
       debugPrint("❌ No token found!");
-      AppSnackbar.info(context, 'Please login first');
       return;
     }
 
@@ -3072,6 +3186,54 @@ class _ShareWeddingStoryState extends State<ShareWeddingStory> {
       // -------------------------
       // 📝 Add Fields
       // -------------------------
+      // The server reads the web form's snake_case keys (RealWeddingForm.jsx
+      // and the stored /realwedding rows): camelCase names were dropped, so a
+      // story arrived without names, bios, date, outfits or moments. Culture
+      // was never sent at all. Event dates go as YYYY-MM-DD like the web's.
+      final eventsToSend = [
+        for (final ev in events)
+          {
+            ...ev,
+            if ((ev['date'] ?? '').toString().trim().isNotEmpty)
+              'date': _tryFormatDate(ev['date'].toString().trim()) ??
+                  ev['date'],
+          },
+      ];
+      final fields = <String, String>{
+        'title': titleCtrl.text.trim(),
+        // 'slug': slugCtrl.text.trim(),
+        // Cleaned again in case it was typed by hand ("My Story!" → my-story).
+        'slug': storySlug(slugCtrl.text),
+        'wedding_date': weddingDateToSend,
+        'country': selectedCountry ?? "",
+        'city': cityCtrl.text.trim(),
+        'cultures': jsonEncode(
+          (selectedCulture ?? '').trim().isNotEmpty ? [selectedCulture] : [],
+        ),
+        'venues': jsonEncode(venueList),
+        'bride_name': brideNameCtrl.text.trim(),
+        'bride_bio': brideBioCtrl.text.trim(),
+        'groom_name': groomNameCtrl.text.trim(),
+        'groom_bio': groomBioCtrl.text.trim(),
+        'story': storyCtrl.text.trim(),
+        'events': jsonEncode(eventsToSend),
+        'vendors': jsonEncode(vendors),
+        'themes': jsonEncode(weddingThemesCtrl.text.trim().isNotEmpty ? [weddingThemesCtrl.text.trim()] : []),
+        'additional_credits': jsonEncode(additionalCredits),
+        'bride_outfit': brideOutfitCtrl.text.trim(),
+        'groom_outfit': groomOutfitCtrl.text.trim(),
+        'special_moments': specialMomentsCtrl.text.trim(),
+        'photographer': photographerCtrl.text.trim(),
+        'makeup': makeupCtrl.text.trim(),
+        'decor': decorCtrl.text.trim(),
+        'status': 'pending',
+        'featured': isFeatured ? 'true' : 'false',
+      };
+      // The web skips empty values rather than sending "".
+      fields.removeWhere((_, v) => v.isEmpty);
+      request.fields.addAll(fields);
+
+      /* Old camelCase payload, kept for reference:
       request.fields.addAll({
         'title': titleCtrl.text.trim(),
         'slug': slugCtrl.text.trim(),
@@ -3097,6 +3259,7 @@ class _ShareWeddingStoryState extends State<ShareWeddingStory> {
         'status': 'pending',
         'featured': isFeatured ? 'true' : 'false',
       });
+      */
 
       debugPrint("📝 FIELDS SENT:");
       request.fields.forEach((k, v) => debugPrint("   ➤ $k: $v"));
@@ -3104,18 +3267,24 @@ class _ShareWeddingStoryState extends State<ShareWeddingStory> {
       // Files
       if (_coverPhotos.isNotEmpty) {
         final file = _coverPhotos.first;
-        request.files.add(await http.MultipartFile.fromPath('coverPhoto', file.path));
-        debugPrint("📌 coverPhoto: ${file.path}");
+        // File parts named as the web sends them (cover_photo /
+        // highlight_photos / all_photos); the camelCase names were not the
+        // upload fields the server accepts.
+        // request.files.add(await http.MultipartFile.fromPath('coverPhoto', file.path));
+        request.files.add(await http.MultipartFile.fromPath('cover_photo', file.path));
+        debugPrint("📌 cover_photo: ${file.path}");
       }
 
       for (var file in _highlightPhotos) {
-        request.files.add(await http.MultipartFile.fromPath('highlightPhotos', file.path));
-        debugPrint("✨ highlightPhotos: ${file.path}");
+        // request.files.add(await http.MultipartFile.fromPath('highlightPhotos', file.path));
+        request.files.add(await http.MultipartFile.fromPath('highlight_photos', file.path));
+        debugPrint("✨ highlight_photos: ${file.path}");
       }
 
       for (var file in _weddingPhotos) {
-        request.files.add(await http.MultipartFile.fromPath('allPhotos', file.path));
-        debugPrint("📷 allPhotos: ${file.path}");
+        // request.files.add(await http.MultipartFile.fromPath('allPhotos', file.path));
+        request.files.add(await http.MultipartFile.fromPath('all_photos', file.path));
+        debugPrint("📷 all_photos: ${file.path}");
       }
 
       // Send
@@ -3131,6 +3300,8 @@ class _ShareWeddingStoryState extends State<ShareWeddingStory> {
 
       if (status == 200 || status == 201) {
         debugPrint("✅ Wedding story submitted successfully!");
+        await _clearSavedDraft();
+        if (!mounted) return;
         AppSnackbar.info(context, 'Wedding story submitted successfully!');
         return;
       } else if (status == 401) {
@@ -3150,7 +3321,8 @@ class _ShareWeddingStoryState extends State<ShareWeddingStory> {
   }
 
   String? _tryFormatDate(String input) {
-    final candidates = ["yyyy-MM-dd", "dd/MM/yyyy", "MM/dd/yyyy", "dd-MM-yyyy", "yyyy/MM/dd"];
+    // "d-M-yyyy" added: the pickers on this form write e.g. "5-3-2025".
+    final candidates = ["yyyy-MM-dd", "d-M-yyyy", "dd/MM/yyyy", "MM/dd/yyyy", "dd-MM-yyyy", "yyyy/MM/dd"];
 
     for (var fmt in candidates) {
       try {
@@ -3353,3 +3525,11 @@ class _ShareWeddingStoryState extends State<ShareWeddingStory> {
     }
   }
 }
+
+/// "Krishna & Radha's Beach Wedding!" → "krishna-radhas-beach-wedding":
+/// lower case, letters and digits only, words joined by single hyphens.
+String storySlug(String text) => text
+    .toLowerCase()
+    .replaceAll(RegExp("['’]"), '')
+    .replaceAll(RegExp(r'[^a-z0-9]+'), '-')
+    .replaceAll(RegExp(r'^-+|-+$'), '');

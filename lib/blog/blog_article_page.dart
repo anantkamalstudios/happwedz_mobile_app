@@ -64,10 +64,14 @@ class _BlogArticlePageState extends State<BlogArticlePage> {
     return Scaffold(
       backgroundColor: AppColors.surface,
       appBar: AppBar(
-        backgroundColor: AppColors.surface,
+        // backgroundColor: AppColors.surface,
+        // Moments+ style pink bar.
+        backgroundColor: Colors.transparent,
+        flexibleSpace: const BrandAppBarBackground(),
         elevation: 0,
-        foregroundColor: AppColors.textPrimary,
-        title: Text('Blog', style: AppText.pageTitle),
+        // foregroundColor: AppColors.textPrimary,
+        foregroundColor: Colors.white,
+        title: Text('Blog', style: AppText.pageTitle.copyWith(color: Colors.white)),
       ),
       body: _body(),
     );

@@ -26,18 +26,21 @@ class VirtualTryOnScreennnnnnn extends StatelessWidget {
       'Foundation, lips, eyes and more — tuned live',
       true,
     ),
-    (
-      Icons.diamond_outlined,
-      'Jewellery Try-On',
-      'Necklaces, maang tikka and earrings',
-      false,
-    ),
-    (
-      Icons.checkroom_rounded,
-      'Outfit Try-On',
-      'Lehengas, sarees and gowns',
-      false,
-    ),
+    // CLIENT FIX (2026-12-11, "remove Design Studio if not operational"):
+    // only makeup try-on works, so the "coming soon" experiences are hidden
+    // and everything left in the studio is usable. Uncomment when they ship.
+    // (
+    //   Icons.diamond_outlined,
+    //   'Jewellery Try-On',
+    //   'Necklaces, maang tikka and earrings',
+    //   false,
+    // ),
+    // (
+    //   Icons.checkroom_rounded,
+    //   'Outfit Try-On',
+    //   'Lehengas, sarees and gowns',
+    //   false,
+    // ),
   ];
 
   @override
@@ -684,9 +687,11 @@ class VirtualDesignChooseScreen extends StatelessWidget {
     // Same three options, same order, same tap behaviour as before — only the
     // presentation and the availability signal are new.
     const options = <(String, String, String, bool)>[
-      ('Bride', 'assets/bride.png', 'Makeup, jewellery and outfit try-on', true),
-      ('Groom', 'assets/groom.png', 'Sherwani and accessory try-on', false),
-      ('Others', 'assets/other.png', 'Looks for the rest of the party', false),
+      // ('Bride', 'assets/bride.png', 'Makeup, jewellery and outfit try-on', true),
+      // ('Groom', 'assets/groom.png', 'Sherwani and accessory try-on', false),
+      // ('Others', 'assets/other.png', 'Looks for the rest of the party', false),
+      // Only the working profile is offered (client request, 2026-12-11).
+      ('Bride', 'assets/bride.png', 'Bridal makeup try-on', true),
     ];
 
     return _StudioPageShell(
@@ -890,7 +895,8 @@ class VirtualDesignBrideScreen extends StatelessWidget {
       title: 'Visual Design',
       eyebrow: 'STEP 2',
       heading: 'Choose an experience',
-      subheading: 'Start with makeup — the rest are on the way.',
+      // subheading: 'Start with makeup — the rest are on the way.',
+      subheading: 'Try bridal makeup live on your own photo.',
       children: [
         FadeSlideIn.staggered(
           index: 0,
@@ -902,36 +908,37 @@ class VirtualDesignBrideScreen extends StatelessWidget {
             onTap: () => _openConsent(context),
           ),
         ),
-        const SizedBox(height: AppSpacing.lg),
-        FadeSlideIn.staggered(
-          index: 1,
-          child: StudioOptionCard(
-            title: 'Jewellery Try-On',
-            subtitle: 'Necklaces, maang tikka and earrings',
-            imagePath: 'assets/group2.png',
-            fallbackIcon: Icons.diamond_outlined,
-            available: false,
-            onTap: () => AppSnackbar.info(
-              context,
-              'Jewellery try-on is coming soon.',
-            ),
-          ),
-        ),
-        const SizedBox(height: AppSpacing.lg),
-        FadeSlideIn.staggered(
-          index: 2,
-          child: StudioOptionCard(
-            title: 'Outfit Try-On',
-            subtitle: 'Lehengas, sarees and gowns',
-            imagePath: 'assets/group1.png',
-            fallbackIcon: Icons.checkroom_rounded,
-            available: false,
-            onTap: () => AppSnackbar.info(
-              context,
-              'Outfit try-on is coming soon.',
-            ),
-          ),
-        ),
+        // Hidden until they work (client request, 2026-12-11).
+        // const SizedBox(height: AppSpacing.lg),
+        // FadeSlideIn.staggered(
+        //   index: 1,
+        //   child: StudioOptionCard(
+        //     title: 'Jewellery Try-On',
+        //     subtitle: 'Necklaces, maang tikka and earrings',
+        //     imagePath: 'assets/group2.png',
+        //     fallbackIcon: Icons.diamond_outlined,
+        //     available: false,
+        //     onTap: () => AppSnackbar.info(
+        //       context,
+        //       'Jewellery try-on is coming soon.',
+        //     ),
+        //   ),
+        // ),
+        // const SizedBox(height: AppSpacing.lg),
+        // FadeSlideIn.staggered(
+        //   index: 2,
+        //   child: StudioOptionCard(
+        //     title: 'Outfit Try-On',
+        //     subtitle: 'Lehengas, sarees and gowns',
+        //     imagePath: 'assets/group1.png',
+        //     fallbackIcon: Icons.checkroom_rounded,
+        //     available: false,
+        //     onTap: () => AppSnackbar.info(
+        //       context,
+        //       'Outfit try-on is coming soon.',
+        //     ),
+        //   ),
+        // ),
       ],
     );
   }

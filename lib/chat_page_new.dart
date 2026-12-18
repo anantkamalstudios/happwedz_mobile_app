@@ -916,6 +916,50 @@ import 'package:http/http.dart' as http;
 import 'package:intl/intl.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+/// One row in the inbox list — mirrors `normalizeConversation` in the
+/// source's `userDashboard/messages/Messages.jsx`.
+class ConversationSummary {
+  ConversationSummary({
+    required this.id,
+    required this.vendorId,
+    required this.vendorName,
+    this.vendorImage,
+    this.lastMessagePreview = '',
+    this.lastMessageAt,
+    this.unreadCount = 0,
+  });
+
+  final int id;
+  final int vendorId;
+  String vendorName;
+  String? vendorImage;
+  final String lastMessagePreview;
+  final DateTime? lastMessageAt;
+  final int unreadCount;
+
+  static DateTime? _parseDate(dynamic v) {
+    if (v == null) return null;
+    return DateTime.tryParse(v.toString());
+  }
+
+  factory ConversationSummary.fromJson(Map<String, dynamic> json) {
+    final vendor = json['vendor'] is Map
+        ? Map<String, dynamic>.from(json['vendor'])
+        : const <String, dynamic>{};
+    return ConversationSummary(
+      id: (json['id'] as num?)?.toInt() ?? 0,
+      vendorId: (json['vendorId'] as num?)?.toInt() ?? 0,
+      vendorName: (vendor['businessName'] ?? vendor['name'] ?? 'Vendor').toString(),
+      vendorImage: (vendor['profileImage'] ?? vendor['image'])?.toString(),
+      lastMessagePreview: (json['lastMessagePreview'] ?? '').toString(),
+      lastMessageAt: _parseDate(
+        json['lastMessageAt'] ?? json['updatedAt'] ?? json['createdAt'],
+      ),
+      unreadCount: (json['userUnreadCount'] as num?)?.toInt() ?? 0,
+    );
+  }
+}
+
 // ---------------------------
 // ChatService (all APIs)
 // ---------------------------
@@ -938,6 +982,179 @@ class ChatService {
       "Authorization": "Bearer $token",
     };
   }
+
+  // --------------------------
+  // 0️⃣ LIST CONVERSATIONS — GET messages/user/conversations
+  // (`services/api/messagesApi.js`'s `getConversations`). Previously never
+  // called anywhere in this app — the inbox screen just showed a hardcoded
+  // empty state regardless of whether real conversations existed.
+  // --------------------------
+  static Future<List<ConversationSummary>> fetchConversations() async {
+    final url = Uri.parse("$baseUrl/conversations");
+    final res = await http.get(url, headers: await _headers());
+
+    if (res.statusCode != 200) {
+      throw Exception('HTTP ${res.statusCode}');
+    }
+
+    final decoded = jsonDecode(res.body);
+    final List list = decoded is List
+        ? decoded
+        : (decoded is Map
+            ? (decoded['data'] ?? decoded['conversations'] ?? const [])
+            : const []);
+
+    var conversations = list
+        .whereType<Map>()
+        .map((e) => ConversationSummary.fromJson(Map<String, dynamic>.from(e)))
+        .where((c) => c.vendorId != 0)
+        .toList();
+
+    // Enrich any conversation whose `vendor` object didn't come embedded —
+    // same customer-facing endpoint every other vendor screen in this app
+    // already uses, not the vendor-only admin API.
+    final missingVendorIds = conversations
+        .where((c) => c.vendorName == 'Vendor' || c.vendorImage == null)
+        .map((c) => c.vendorId)
+        .toSet();
+    if (missingVendorIds.isNotEmpty) {
+      final details = await Future.wait(
+        missingVendorIds.map((id) => _fetchVendorSummary(id)),
+      );
+      final byId = {
+        for (final d in details)
+          if (d != null) d.$1: d.$2,
+      };
+      for (final c in conversations) {
+        final v = byId[c.vendorId];
+        if (v == null) continue;
+        if (c.vendorName == 'Vendor') c.vendorName = v.$1;
+        c.vendorImage ??= v.$2;
+      }
+    }
+
+    // Deduplicate by vendor, keep the most recent thread, sum unread counts —
+    // mirrors `deduplicateConversations` in the source.
+    final byVendor = <int, ConversationSummary>{};
+    for (final c in conversations) {
+      final existing = byVendor[c.vendorId];
+      if (existing == null) {
+        byVendor[c.vendorId] = c;
+        continue;
+      }
+      final existingTime = existing.lastMessageAt;
+      final currentTime = c.lastMessageAt;
+      final combinedUnread = existing.unreadCount + c.unreadCount;
+      final keepCurrent = existingTime == null ||
+          (currentTime != null && currentTime.isAfter(existingTime));
+      final kept = keepCurrent ? c : existing;
+      byVendor[c.vendorId] = ConversationSummary(
+        id: kept.id,
+        vendorId: kept.vendorId,
+        vendorName: kept.vendorName,
+        vendorImage: kept.vendorImage,
+        lastMessagePreview: kept.lastMessagePreview,
+        lastMessageAt: kept.lastMessageAt,
+        unreadCount: combinedUnread,
+      );
+    }
+
+    conversations = byVendor.values.toList()
+      ..sort((a, b) {
+        final at = a.lastMessageAt;
+        final bt = b.lastMessageAt;
+        if (at == null && bt == null) return 0;
+        if (at == null) return 1;
+        if (bt == null) return -1;
+        return bt.compareTo(at);
+      });
+    return conversations;
+  }
+
+  /// (name, image) for one vendor, via the same `GET vendor-services/:id`
+  /// endpoint and field-priority order used across the app (see
+  /// `vendordetailsscreen.dart`'s `_buildServiceCard`/`_resolveImageUrl`).
+  //
+  // 2026-12-17: `vendor-services/:id` takes a SERVICE id, but this is given a
+  // VENDOR id, so the inbox showed some other business's name and photo
+  // (checked live: vendor 96138 "Alkas Makeover" came back as "Carpe Diem").
+  // Now uses `GET vendor/:id` like the website's inbox (Messages.jsx,
+  // vendorsApi.getVendorById). The old body is kept below as
+  // _fetchVendorSummaryOld.
+  static Future<(int, (String, String?))?> _fetchVendorSummary(int vendorId) async {
+    try {
+      final res = await http.get(
+        Uri.parse('${ApiConfig.apiBase}/vendor/$vendorId'),
+        headers: await _headers(),
+      );
+      if (res.statusCode != 200) return null;
+      final decoded = jsonDecode(res.body);
+      if (decoded is! Map) return null;
+      final vendor = decoded['data'] is Map ? decoded['data'] as Map : decoded;
+      final id = (vendor['id'] as num?)?.toInt();
+      if (id != null && id != vendorId) return null;
+
+      final name = (vendor['businessName'] ?? vendor['name'])?.toString().trim();
+      if (name == null || name.isEmpty) return null;
+      final image =
+          (vendor['profileImage'] ?? vendor['image'] ?? vendor['logo'])
+              ?.toString()
+              .trim();
+      return (
+        vendorId,
+        (name, image == null || image.isEmpty ? null : image),
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  // Old lookup (wrong id kind), kept for reference:
+  // static Future<(int, (String, String?))?> _fetchVendorSummaryOld(int vendorId) async {
+  //   try {
+  //     final res = await http.get(
+  //       Uri.parse('${ApiConfig.apiBase}/vendor-services/$vendorId'),
+  //       headers: await _headers(),
+  //     );
+  //     if (res.statusCode != 200) return null;
+  //     final decoded = jsonDecode(res.body);
+  //     final service = decoded is Map
+  //         ? (decoded['data'] is Map ? decoded['data'] : decoded)
+  //         : <String, dynamic>{};
+  //     final attributes = service['attributes'] ?? {};
+  //     final vendor = service['vendor'] ?? {};
+  //
+  //     final name = (vendor['businessName'] ??
+  //             attributes['vendor_name'] ??
+  //             attributes['Name'])
+  //         ?.toString();
+  //     if (name == null || name.isEmpty) return null;
+  //
+  //     String image = '';
+  //     final media = service['media'];
+  //     if (media is List && media.isNotEmpty) {
+  //       final first = media[0];
+  //       image = first is String ? first : (first['url'] ?? '').toString();
+  //     } else if (media is String) {
+  //       image = media;
+  //     } else if (media is Map && media['coverImage'] != null) {
+  //       image = media['coverImage'].toString();
+  //     }
+  //     if (image.isEmpty) {
+  //       final portfolio = attributes['Portfolio'] ??
+  //           attributes['portfolio_urls'] ??
+  //           attributes['portfolio'] ??
+  //           '';
+  //       if (portfolio is String && portfolio.isNotEmpty) {
+  //         image = portfolio.split('|').first;
+  //       }
+  //     }
+  //
+  //     return (vendorId, (name, image.isEmpty ? null : image));
+  //   } catch (_) {
+  //     return null;
+  //   }
+  // }
 
   // --------------------------
   // 1️⃣ CREATE / GET CONVERSATION
@@ -986,25 +1203,56 @@ class ChatService {
   // --------------------------
   // 2️⃣ FETCH MESSAGES
   // --------------------------
-  static Future<List<dynamic>> fetchMessages(int conversationId) async {
+  // static Future<List<dynamic>> fetchMessages(int conversationId) async {
+  //   final url = Uri.parse("$baseUrl/conversations/$conversationId/messages");
+  //
+  //   debugPrint("➡ GET Messages: $url");
+  //
+  //   final res = await http.get(url, headers: await _headers());
+  //
+  //   debugPrint("⬅ STATUS → ${res.statusCode}");
+  //   if (kDebugMode) debugPrint("⬅ RAW MESSAGES → ${res.body}");
+  //
+  //   if (res.statusCode != 200) return [];
+  //
+  //   final js = jsonDecode(res.body);
+  //
+  //   if (js is List) return js;
+  //   if (js["messages"] is List) return js["messages"];
+  //   if (js["data"] is List) return js["data"];
+  //
+  //   return [];
+  // }
+  static Future<List<dynamic>> fetchMessages(int conversationId) async =>
+      await tryFetchMessages(conversationId) ?? [];
+
+  /// Same as [fetchMessages] but returns null when the request fails
+  /// (non-200, bad JSON, no network), so the screen can keep what it
+  /// already shows instead of wiping the chat on one bad poll.
+  static Future<List<dynamic>?> tryFetchMessages(int conversationId) async {
     final url = Uri.parse("$baseUrl/conversations/$conversationId/messages");
 
     debugPrint("➡ GET Messages: $url");
 
-    final res = await http.get(url, headers: await _headers());
+    try {
+      final res = await http.get(url, headers: await _headers());
 
-    debugPrint("⬅ STATUS → ${res.statusCode}");
-    if (kDebugMode) debugPrint("⬅ RAW MESSAGES → ${res.body}");
+      debugPrint("⬅ STATUS → ${res.statusCode}");
+      if (kDebugMode) debugPrint("⬅ RAW MESSAGES → ${res.body}");
 
-    if (res.statusCode != 200) return [];
+      if (res.statusCode != 200) return null;
 
-    final js = jsonDecode(res.body);
+      final js = jsonDecode(res.body);
 
-    if (js is List) return js;
-    if (js["messages"] is List) return js["messages"];
-    if (js["data"] is List) return js["data"];
+      if (js is List) return js;
+      if (js is Map && js["messages"] is List) return js["messages"];
+      if (js is Map && js["data"] is List) return js["data"];
 
-    return [];
+      return [];
+    } catch (e) {
+      debugPrint("⚠️ fetchMessages failed: $e");
+      return null;
+    }
   }
 
   // --------------------------
@@ -1113,6 +1361,10 @@ class ChatPage extends StatefulWidget {
     required this.vendorId,
   });
 
+  /// The conversation on screen right now, so a push for it is not shown
+  /// on top of it (PushService). Null when no chat is open.
+  static int? activeConversationId;
+
   @override
   State<ChatPage> createState() => _ChatPageState();
 }
@@ -1190,7 +1442,7 @@ class _ChatPageState extends State<ChatPage> {
     conversationId = await ChatService.createOrGetConversation(
       vendorId: widget.vendorId,
     );
-    if (!mounted) return;
+    if (mounted) ChatPage.activeConversationId = conversationId;
 
     if (conversationId == null) {
       debugPrint("❌ No conversation ID!");
@@ -1199,33 +1451,80 @@ class _ChatPageState extends State<ChatPage> {
 
     debugPrint("✅ Conversation ID = $conversationId");
 
-    await fetchMessages();
     if (!mounted) return;
 
-    // The screen may have been popped while the awaits above were in
-    // flight — dispose() only cancels whatever `timer` held at that
-    // moment, so without this check a screen closed mid-setup would leak
-    // a timer that polls forever and calls setState on a disposed State.
+    await fetchMessages();
+
+    // timer = Timer.periodic(const Duration(seconds: 2), (_) {
+    //   fetchMessages();
+    // });
+    // initChat() runs again after "Go to Profile", which used to start a
+    // second timer on top of the first one (polls stacked up each time).
+    timer?.cancel();
+    if (!mounted) return;
     timer = Timer.periodic(const Duration(seconds: 2), (_) {
-      if (!mounted) return;
       fetchMessages();
+    });
+  }
+
+  bool _fetching = false;
+  // Set when the user sends a message, so the next successful fetch shows it
+  // even if that fetch was the timer's rather than sendMsg's own.
+  bool _scrollAfterSend = false;
+
+  /// True when the list is already at (or very close to) the bottom, so a
+  /// new message can follow the user down without yanking them away from
+  /// older messages they scrolled up to read.
+  bool get _isNearBottom {
+    if (!scroll.hasClients) return true;
+    final pos = scroll.position;
+    return pos.maxScrollExtent - pos.pixels < 120;
+  }
+
+  void _scrollToBottom() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !scroll.hasClients) return;
+      scroll.jumpTo(scroll.position.maxScrollExtent);
     });
   }
 
   //----------------------------------------------------------------------
   // FETCH MESSAGES + FIRST TIME LOGIC
   //----------------------------------------------------------------------
-  Future<void> fetchMessages() async {
+  Future<void> fetchMessages({bool forceScroll = false}) async {
     if (conversationId == null) return;
+    // A slow response could overlap the next 2s tick; skip instead of
+    // piling up requests.
+    if (_fetching) return;
+    _fetching = true;
 
     debugPrint("🔄 fetchMessages() conversationId=$conversationId");
 
-    final result = await ChatService.fetchMessages(conversationId!);
+    // final result = await ChatService.fetchMessages(conversationId!);
+    final List<dynamic>? fetched;
+    try {
+      fetched = await ChatService.tryFetchMessages(conversationId!);
+    } finally {
+      _fetching = false;
+    }
     if (!mounted) return;
+    // A failed poll used to return [] and blank the whole chat until the
+    // next good one. Keep what is on screen instead.
+    if (fetched == null) return;
+    final List<dynamic> result = fetched;
 
     bool isFirstTimeChat = messages.isEmpty && result.isEmpty;
 
+    // setState(() => messages = result);
+    final bool firstLoad = messages.isEmpty;
+    final bool hasNew = result.length > messages.length;
+    final bool wasNearBottom = _isNearBottom;
     setState(() => messages = result);
+    if (forceScroll || _scrollAfterSend ||
+        (hasNew && (firstLoad || wasNearBottom))) {
+      _scrollAfterSend = false;
+      _scrollToBottom();
+    }
 
     //-------------------------------------------------------------
     // FIRST TIME CHAT → Check profile → Send pricing + template
@@ -1249,11 +1548,14 @@ class _ChatPageState extends State<ChatPage> {
     //-------------------------------------------------------------
     // Auto-scroll to bottom
     //-------------------------------------------------------------
-    Future.delayed(const Duration(milliseconds: 200), () {
-      if (scroll.hasClients) {
-        scroll.jumpTo(scroll.position.maxScrollExtent);
-      }
-    });
+    // This jumped to the bottom on EVERY 2s poll, so the user could never
+    // scroll up to read older messages. Scrolling now happens above, only
+    // when a new message arrives (or after the user sends one).
+    // Future.delayed(const Duration(milliseconds: 200), () {
+    //   if (scroll.hasClients) {
+    //     scroll.jumpTo(scroll.position.maxScrollExtent);
+    //   }
+    // });
   }
 
   //----------------------------------------------------------------------
@@ -1301,7 +1603,9 @@ class _ChatPageState extends State<ChatPage> {
     final template =
         "Hi ${widget.otherName},\n"
         "I'm planning my event in $venue on $date.\n"
-        "I'm interested in your services."
+        // "I'm interested in your services."
+        // 2026-12-17: the two lines ran together ("services.Could").
+        "I'm interested in your services.\n"
         "Could you please confirm availability and share pricing details?";
 
 
@@ -1356,7 +1660,9 @@ class _ChatPageState extends State<ChatPage> {
       message: text,
     );
 
-    fetchMessages();
+    // fetchMessages();
+    _scrollAfterSend = true;
+    fetchMessages(forceScroll: true);
   }
 
   //----------------------------------------------------------------------
@@ -1365,6 +1671,9 @@ class _ChatPageState extends State<ChatPage> {
   @override
   void dispose() {
     timer?.cancel();
+    if (ChatPage.activeConversationId == conversationId) {
+      ChatPage.activeConversationId = null;
+    }
     super.dispose();
   }
 
@@ -1372,6 +1681,9 @@ class _ChatPageState extends State<ChatPage> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
+        // Moments+ style pink bar (theme default was a white bar).
+        backgroundColor: Colors.transparent,
+        flexibleSpace: const BrandAppBarBackground(),
         title: Text(widget.otherName),
       ),
       body: Column(
@@ -1384,31 +1696,39 @@ class _ChatPageState extends State<ChatPage> {
               controller: scroll,
               itemCount: messages.length,
               itemBuilder: (context, i) {
-                final msg = messages[i];
-                final isMe =
-                    int.tryParse(msg["senderId"].toString()) ==
-                        widget.currentUid;
+                // final msg = messages[i];
+                // final isMe = msg["senderId"] == widget.currentUid;
+                //
+                // final time = DateFormat("hh:mm a")
+                //     .format(DateTime.parse(msg["createdAt"]));
+                final raw = messages[i];
+                final Map msg = raw is Map ? raw : const {};
 
-                final createdAt = msg["createdAt"];
-                String time = '';
-                if (createdAt != null) {
-                  try {
-                    time = DateFormat(
-                      "hh:mm a",
-                    ).format(DateTime.parse(createdAt.toString()));
-                  } catch (_) {
-                    time = '';
-                  }
-                }
+                // Website (Messages.jsx) decides the side by senderType.
+                // Comparing senderId alone put a vendor's reply on the user's
+                // side whenever the vendor's id equalled this user's id
+                // (users and vendors are separate tables, so ids collide).
+                final senderType =
+                    (msg["senderType"] ?? "").toString().toLowerCase();
+                final isMe = senderType.isNotEmpty
+                    ? senderType == "user"
+                    : msg["senderId"]?.toString() ==
+                        widget.currentUid.toString();
+
+                final text =
+                    (msg["message"] ?? msg["text"] ?? "").toString();
+
+                // Server sends UTC; show it in the phone's time zone.
+                final createdAt =
+                    DateTime.tryParse((msg["createdAt"] ?? "").toString());
+                final time = createdAt == null
+                    ? ""
+                    : DateFormat("hh:mm a").format(createdAt.toLocal());
 
                 return Align(
                   alignment:
                   isMe ? Alignment.centerRight : Alignment.centerLeft,
-                  child: ConstrainedBox(
-                    constraints: BoxConstraints(
-                      maxWidth: MediaQuery.of(context).size.width * 0.75,
-                    ),
-                    child: Container(
+                  child: Container(
                     padding: const EdgeInsets.all(12),
                     margin:
                     const EdgeInsets.symmetric(vertical: 6, horizontal: 12),
@@ -1420,7 +1740,8 @@ class _ChatPageState extends State<ChatPage> {
                       crossAxisAlignment: CrossAxisAlignment.end,
                       children: [
                         Text(
-                          msg["message"]?.toString() ?? '',
+                          // msg["message"],
+                          text,
                           style: TextStyle(
                             color: isMe ? Colors.white : Colors.black,
                             fontSize: 15,
@@ -1436,7 +1757,6 @@ class _ChatPageState extends State<ChatPage> {
                           ),
                         ),
                       ],
-                    ),
                     ),
                   ),
                 );

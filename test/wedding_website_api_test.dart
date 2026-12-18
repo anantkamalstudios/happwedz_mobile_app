@@ -247,7 +247,9 @@ void main() {
         await api.fetchMyWebsites();
         fail('expected a WeddingWebsiteApiException');
       } on WeddingWebsiteApiException catch (e) {
-        expect(e.message, contains('busy'));
+        // expect(e.message, contains('busy'));
+        // Reworded with the web's saveErrorMessage (2026-12-11).
+        expect(e.message, contains('at our end'));
       }
     });
   });
@@ -286,7 +288,49 @@ void main() {
       expect(body, contains('Asha'));
     });
 
-    test('an entry with a new photo is sent before one without', () async {
+    // Replaced 2026-12-11: the web stopped re-sorting entries (it moved a
+    // story with a new photo to the top of the timeline) and sends
+    // `<section>ImageIndexes` instead. See the test below.
+    test('entries keep their order and photos carry their index', () async {
+      final sent = <http.Request>[];
+      final api = WeddingWebsiteApi(client: capturing(sent, {'id': 'new1'}));
+      final photo = _tempImage(tempDir, 'story.jpg');
+
+      final draft = WeddingWebsiteDraft(
+        template: WeddingWebsiteTemplate.royal,
+        weddingDate: '2027-02-14',
+        loveStory: [
+          LoveStoryDraft(title: 'NoPhotoEntry'),
+          LoveStoryDraft(title: 'HasPhotoEntry', image: DraftImage.picked(photo)),
+        ],
+        whenWhere: [WhenWhereDraft(title: 'Sangeet', dressCode: 'Indo-Western')],
+      );
+      await api.createWebsite(draft, asDraft: true);
+
+      final body = utf8.decode(sent.single.bodyBytes, allowMalformed: true);
+      expect(body.indexOf('NoPhotoEntry'), lessThan(body.indexOf('HasPhotoEntry')));
+      expect(body, contains('name="loveStoryImageIndexes"'));
+      expect(body, contains('[1]'));
+      expect(body, contains('name="loveStory"; filename='));
+      expect(body, contains('"dressCode":"Indo-Western"'));
+      expect(body, contains('name="draft"'));
+      expect(body, contains('name="sliderImagesKept"'));
+    });
+
+    test('a duplicate-template refusal carries the existing id', () async {
+      final api = WeddingWebsiteApi(
+        client: respondWith({'message': 'You already have a website', 'existingId': 'w9'}, status: 400),
+      );
+      try {
+        await api.createWebsite(WeddingWebsiteDraft(template: WeddingWebsiteTemplate.royal));
+        fail('expected a WeddingWebsiteApiException');
+      } on WeddingWebsiteApiException catch (e) {
+        expect(e.existingId, 'w9');
+        expect(e.message, 'You already have a website');
+      }
+    });
+
+    test('an entry with a new photo is sent before one without', skip: 'superseded by image indexes (2026-12-11)', () async {
       final sent = <http.Request>[];
       final api = WeddingWebsiteApi(client: capturing(sent, {'id': 'new1'}));
       final photo = _tempImage(tempDir, 'story.jpg');
@@ -356,6 +400,46 @@ void main() {
       await api.updateWebsite('w1', WeddingWebsiteDraft(template: WeddingWebsiteTemplate.modern));
       expect(sent.single.method, 'PUT');
       expect(sent.single.url.path, endsWith('/weddingwebsite/wedding-websites/w1'));
+    });
+  });
+
+  // The shared link is the whole point of this feature, and it was pointing
+  // at the API host: `https://api.happywedz.com/wedding/<slug>` answers
+  // "route not found" (verified live: API host 404, happywedz.com 200).
+  // Anyone sent a wedding-website link from the app got an error page.
+  //
+  // The website builds the same link from `window.location.origin`
+  // (`getPublicUrl` in weddingWebsiteApi.js) — its own origin, never the API.
+  group('public share URL', () {
+    test('is built on the website host, not the API host', () {
+      final url = WeddingWebsiteApi.publicUrlFor('harshada-royal-10');
+
+      expect(url, 'https://happywedz.com/wedding/harshada-royal-10');
+      expect(url, isNot(contains('api.happywedz.com')));
+    });
+
+    test('publish re-hosts a server publicUrl that carries the API host', () async {
+      final api = WeddingWebsiteApi(
+        client: respondWith({
+          'publicUrl': 'https://api.happywedz.com/wedding/harshada-royal-10',
+        }),
+      );
+
+      final result = await api.publishWebsite('w1');
+
+      // The response is trusted for the slug only — the host is always ours,
+      // so a wrong origin from the backend cannot reach a shared link.
+      expect(result.websiteUrl, 'harshada-royal-10');
+      expect(result.publicUrl, 'https://happywedz.com/wedding/harshada-royal-10');
+    });
+
+    test('publish keeps using the website host when a bare slug comes back', () async {
+      final api = WeddingWebsiteApi(
+        client: respondWith({'websiteUrl': 'asha-floral-3'}),
+      );
+
+      final result = await api.publishWebsite('w1');
+      expect(result.publicUrl, 'https://happywedz.com/wedding/asha-floral-3');
     });
   });
 }

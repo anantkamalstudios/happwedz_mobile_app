@@ -89,7 +89,9 @@ String flightLongDate(DateTime? d) {
 /// (`createdStamp` in `BookingConfirmation.jsx`, `bookingStamp` in
 /// `TicketDocument.jsx`). Null prints the current time, as the web does.
 String flightBookingStamp(DateTime? value) {
-  final d = value ?? DateTime.now();
+  // final d = value ?? DateTime.now();
+  // 2026-12-17: server times are UTC, so this printed 5h30m early in India.
+  final d = (value ?? DateTime.now()).toLocal();
   final h = d.hour % 12 == 0 ? 12 : d.hour % 12;
   return '${_months[d.month - 1]} ${d.day}, ${d.year} $h:'
       '${d.minute.toString().padLeft(2, '0')} ${d.hour >= 12 ? 'PM' : 'AM'}';

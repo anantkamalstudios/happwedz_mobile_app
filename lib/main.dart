@@ -6,7 +6,11 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show PlatformException;
-import 'package:flutter_riverpod/flutter_riverpod.dart' hide ChangeNotifierProvider;
+// AUDIT FIX: `hide ChangeNotifierProvider` was a no-op — this riverpod
+// version no longer exports that name (flagged by analyzer as
+// undefined_hidden_name). The `provider` package below still provides the
+// real `ChangeNotifierProvider` used in this file.
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:happy_wedz/Bottombars/HomeScreen.dart';
@@ -14,8 +18,6 @@ import 'package:hive_flutter/adapters.dart';
 import 'package:http/http.dart' as http;
 import 'package:provider/provider.dart'
     show MultiProvider, ChangeNotifierProvider;
-// Aliased: `Provider` also exists in flutter_riverpod, which is imported above.
-import 'package:provider/provider.dart' as legacy_provider show Provider;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sign_in_with_apple/sign_in_with_apple.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -23,15 +25,22 @@ import 'ai_chat_screen/ai_chat_screen.dart';
 import 'authservice.dart';
 import 'core/config/api_config.dart';
 import 'core/core.dart';
+import 'core/services/logging_http_client.dart';
 import 'core/widgets/mandatory_update_gate.dart';
 import 'internetconnection.dart';
+import 'notifications/push_service.dart';
 
 /// Root navigator, so the session can tear down every pushed screen the
 /// moment authentication is lost — from anywhere in the app.
 final GlobalKey<NavigatorState> rootNavigatorKey = GlobalKey<NavigatorState>();
 
 
-Future<void> main() async {
+// Every package:http call (http.get/post, http.Client(), MultipartRequest)
+// prints its request + response in debug builds. The binding is initialised
+// inside the zone so tap/gesture callbacks inherit the logging client too.
+Future<void> main() => runWithHttpLogging(_main);
+
+Future<void> _main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
   // ✅ Manual Firebase initialization
@@ -40,6 +49,10 @@ Future<void> main() async {
   }
 
   FirebaseAuth.instance.setLanguageCode('en');
+
+  // Push notifications: channels, tap handling, device token. Not awaited so
+  // a slow FCM never delays the first frame; it never throws.
+  unawaited(PushService.instance.init());
 
   // await FirebaseAppCheck.instance.activate(
   //   androidProvider: AndroidProvider.playIntegrity,
@@ -55,18 +68,13 @@ Future<void> main() async {
   await _openBoxSafe('weddingBox');
   await _openBoxSafe('guestBox');
 
-  final prefs = await SharedPreferences.getInstance();
-  final savedUserId = prefs.getInt('user_id') ?? 0;
-
   runApp(
 
     ProviderScope(
       child: MultiProvider(
         providers: [
           ChangeNotifierProvider(create: (_) => ConnectivityProvider()),
-          ChangeNotifierProvider(
-            create: (_) => ChatProvider()..setUserId(savedUserId),
-          ),
+          ChangeNotifierProvider(create: (_) => ChatProvider()),
         ],
         child: const MyApp(),
       ),
@@ -90,6 +98,12 @@ class MyApp extends StatelessWidget {
       navigatorKey: rootNavigatorKey,
       title: 'HappyWedz',
       theme: AppTheme.light(),
+      // No iOS-style bounce anywhere: pulling past the top used to drag the
+      // page down and show a white strip above it.
+      scrollBehavior: const AppScrollBehavior(),
+      // Closing a date picker / dialog / page no longer pops the keyboard
+      // back up on the field that was focused before it opened.
+      navigatorObservers: [UnfocusOnPushObserver()],
       builder: (context, child) {
         // Clamp the OS text scale so accessibility settings can't overflow
         // fixed-height rows, and keep the connectivity overlay on top.
@@ -101,14 +115,37 @@ class MyApp extends StatelessWidget {
           data: MediaQuery.of(context).copyWith(textScaler: scaler),
           child: Stack(
             children: [
-              if (child != null) child,
-              const ConnectivityOverlay(), // shows/hides automatically
+              // AUDIT FIX (framework assertion `_dependents.isEmpty`):
+              // this slot used to be `if (child != null) child`. Flutter
+              // matches multi-child lists by index and runtime type, so the
+              // moment `child` flipped to null the list went from three
+              // entries to two, both overlays shifted slot, and the entire
+              // Navigator subtree was deactivated in a single pass — which
+              // asserts if anything inside it still depends on an
+              // InheritedWidget being torn down at the same time. The crash
+              // surfaces as "Failed assertion: '_dependents.isEmpty'" while
+              // building the root Overlay, naming this Stack as the
+              // error-causing widget.
+              //
+              // Keeping the slot always occupied, and keying each child, means
+              // the three positions are stable for the life of the app and no
+              // sibling can ever be re-slotted.
+              KeyedSubtree(
+                key: const ValueKey('app.navigator'),
+                child: child ?? const SizedBox.shrink(),
+              ),
+              const ConnectivityOverlay(
+                key: ValueKey('app.connectivityOverlay'),
+              ), // shows/hides automatically
               // Runs the store version check once for the whole app and, when
               // a newer release is live, locks the root navigator behind a
               // non-dismissible update wall. Sits beside the connectivity
               // overlay so the check exists in exactly one place and no
               // screen — splash, auth gate or tab — repeats it.
-              MandatoryUpdateGate(navigatorKey: rootNavigatorKey),
+              MandatoryUpdateGate(
+                key: const ValueKey('app.updateGate'),
+                navigatorKey: rootNavigatorKey,
+              ),
             ],
           ),
         );
@@ -120,19 +157,17 @@ class MyApp extends StatelessWidget {
 
 /// The single entry point of the app.
 ///
-/// Guest-first: once the initial session check resolves, [BottomBars] is
-/// shown either way — signed in or not. `AuthSession.isAuthenticated` is no
-/// longer a gate on the root screen, only on individual protected actions
-/// (see [ensureLoggedIn] / [SignInScreen]), which open sign-in inline and
-/// resume the action that triggered it rather than replacing the whole app.
+/// Guest-first: once the stored session has been read the app shell opens for
+/// everybody — signed in or not. Login is requested only by protected actions
+/// through [requireAuthentication].
 ///
 /// ```
-/// Splash → check session → BottomBars (LOGGED_IN or GUEST)
+/// Splash → read session → authenticated ? LOGGED_IN : GUEST → BottomBars
 /// ```
 ///
-/// [_onSessionChanged] still unwinds any screens pushed on top of the gate
-/// when the session is lost (logout, or a token expiring mid-session) so a
-/// protected screen never survives into the guest state that follows.
+/// When a signed-in session ends (logout, expiry, 401) the gate unwinds every
+/// pushed screen — so no protected screen survives by back navigation — and
+/// rebuilds the shell so no screen keeps showing the previous user's data.
 class AuthGate extends StatefulWidget {
   const AuthGate({super.key});
 
@@ -142,6 +177,10 @@ class AuthGate extends StatefulWidget {
 
 class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
   final AuthSession _session = AuthSession.instance;
+
+  /// Last published answer, so only a signed-in → guest transition tears the
+  /// stack down (a guest browsing public screens is never yanked back home).
+  bool _wasAuthenticated = false;
 
   @override
   void initState() {
@@ -174,15 +213,27 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
     ]);
   }
 
-  /// The gate only rebuilds itself, so anything pushed on top of it has to be
-  /// torn down explicitly — otherwise a protected screen would survive logout
-  /// or a token expiring mid-session.
   void _onSessionChanged() {
-    if (_session.isAuthenticated) return;
+    final nowAuthenticated = _session.isAuthenticated;
+    final sessionEnded = _wasAuthenticated && !nowAuthenticated;
+    _wasAuthenticated = nowAuthenticated;
+    if (!sessionEnded) return;
+
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final navigator = rootNavigatorKey.currentState;
       if (navigator != null && navigator.canPop()) {
         navigator.popUntil((route) => route.isFirst);
+      }
+      // A deliberate logout is confirmed by the Log out button itself; an
+      // expired or rejected token gets explained here, once.
+      final ctx = rootNavigatorKey.currentContext;
+      if (ctx != null &&
+          _session.lastSignOutReason == SignOutReason.sessionExpired) {
+        AppSnackbar.info(
+          ctx,
+          'Your session has ended. You can keep browsing — sign in again to '
+          'access your account.',
+        );
       }
     });
   }
@@ -198,10 +249,10 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
             body: BrandSplash(),
           );
         }
-        // Guest-first: the shell is the same for everyone. Protected actions
-        // inside it call ensureLoggedIn()/requireAuth() to prompt sign-in on
-        // demand instead of the app deciding this up front.
-        return const BottomBars();
+        // Keyed on the session epoch: a new shell (and fresh tab state) after
+        // every logout, but *not* after login, so signing in from inside a
+        // flow never resets the tab the user was on.
+        return BottomBars(key: ValueKey(_session.sessionEpoch));
       },
     );
   }
@@ -258,15 +309,14 @@ class CountryData {
   ];
 }
 
+/// Sign in / sign up. Opened on demand by [requireAuthentication] — never as
+/// the app's root — and pops itself with `true` once a session is stored.
+/// Closing it (✕, back) leaves the user a guest on the screen they came from.
 class SignInScreen extends StatefulWidget {
-  const SignInScreen({Key? key, String? message, String? reason})
-      : message = message ?? reason,
-        super(key: key);
+  const SignInScreen({Key? key, this.reason}) : super(key: key);
 
-  /// Optional reason shown above the sign-in card, e.g. "Sign in to save to
-  /// your wishlist" — set by [ensureLoggedIn] so guests keep context for why
-  /// they're being asked to sign in.
-  final String? message;
+  /// Why sign-in is being asked for, e.g. "Sign in to book this stay".
+  final String? reason;
 
   @override
   State<SignInScreen> createState() => _SignInScreenState();
@@ -319,6 +369,7 @@ class _SignInScreenState extends State<SignInScreen> {
       final String? idToken = credential.identityToken;
       if (idToken == null || idToken.isEmpty) {
         await _showError(
+        apple: true,
           title: 'Sign-in failed',
           message:
               "We couldn't verify your Apple account. Please try signing in again.",
@@ -349,6 +400,7 @@ class _SignInScreenState extends State<SignInScreen> {
 
       if (response.statusCode != 200) {
         await _showError(
+        apple: true,
           title: AppErrorMessage.titleFor('${response.statusCode}'),
           message:
               serverMessage ??
@@ -359,6 +411,7 @@ class _SignInScreenState extends State<SignInScreen> {
 
       if (data is! Map || data['success'] != true) {
         await _showError(
+        apple: true,
           title: 'Sign-in failed',
           message: serverMessage ?? 'Please try signing in again.',
         );
@@ -376,6 +429,7 @@ class _SignInScreenState extends State<SignInScreen> {
           token == null ||
           token.isEmpty) {
         await _showError(
+        apple: true,
           title: 'Sign-in failed',
           message:
               'The sign-in response was incomplete. Please try again in a moment.',
@@ -403,19 +457,13 @@ class _SignInScreenState extends State<SignInScreen> {
       await fetchAndSaveUserProfile();
 
       if (mounted) {
-        // Keep the chat session bound to the user who just signed in.
-        legacy_provider.Provider.of<ChatProvider>(
-          context,
-          listen: false,
-        ).setUserId(userId);
         _showSnackBar('Welcome ${user['name'] ?? ''}'.trim());
       }
 
-      // 3️⃣ Publish the session, then hand control back to whoever opened
-      // this screen (ensureLoggedIn/requireAuth) so the action they were
-      // attempting can resume.
+      // 3️⃣ Publish the session, then hand control back to the action that
+      // asked for sign-in.
       await AuthSession.instance.refresh();
-      if (mounted) Navigator.of(context).maybePop(true);
+      _finishSignIn();
     } on SignInWithAppleAuthorizationException catch (e) {
       // Backing out of the Apple sheet is a normal outcome, not an error.
       if (e.code == AuthorizationErrorCode.canceled) {
@@ -424,28 +472,33 @@ class _SignInScreenState extends State<SignInScreen> {
       }
       debugPrint('🚨 Apple Sign-In authorization error: ${e.code} ${e.message}');
       await _showError(
+        apple: true,
         title: 'Sign-in failed',
         message: 'Apple could not complete the sign-in. Please try again.',
       );
     } on SignInWithAppleNotSupportedException {
       await _showError(
+        apple: true,
         title: 'Sign-in unavailable',
         message:
             'Sign in with Apple needs iOS 13 or later. Please use Google instead.',
       );
     } on SocketException catch (e) {
       await _showError(
+        apple: true,
         title: AppErrorMessage.offlineTitle,
         message: AppErrorMessage.bodyFor(e),
       );
     } on TimeoutException {
       await _showError(
+        apple: true,
         title: AppErrorMessage.timeoutTitle,
         message: AppErrorMessage.timeoutBody,
       );
     } catch (e, stack) {
       debugPrint('🚨 Apple Sign-In failed: $e\n$stack');
       await _showError(
+        apple: true,
         title: AppErrorMessage.titleFor(e),
         message: AppErrorMessage.bodyFor(e),
       );
@@ -460,10 +513,38 @@ class _SignInScreenState extends State<SignInScreen> {
     final userId = prefs.getInt("user_id");
     if (userId == null) return;
 
-    final url = '${ApiConfig.baseUrl}/api/user/$userId';
+    // AUDIT FIX (two bugs, verified live against api.happywedz.com):
+    //
+    //   GET /api/user/1  ->  404   (this route does not exist)
+    //   GET /user/1      ->  401   (exists, needs a bearer token)
+    //
+    // There is no `/api` prefix on this host — every other call in the app
+    // and every call on the website uses a bare path (`/guestlist/...`,
+    // `/new-checklist/...`, and `${API_BASE_URL}/user/${userId}` in the
+    // website's own UserProfile.jsx). And the request carried no
+    // Authorization header, so it would have been rejected even on the
+    // correct path.
+    //
+    // The impact was not limited to a stale profile: this is the only writer
+    // of `user_mobile`, `wedding_venue` and `wedding_date`, so those keys
+    // were never populated, `isProfileComplete()` could never return true,
+    // and any screen gated on it — the Guest List's Add/Email/WhatsApp
+    // actions — bounced the user to Profile Settings every single time.
+    final url = '${ApiConfig.baseUrl}/user/$userId';
+    final token = prefs.getString(UserPrefs.tokenKey) ?? '';
 
     try {
-      final response = await http.get(Uri.parse(url));
+      final response = await http.get(
+        Uri.parse(url),
+        headers: {
+          if (token.isNotEmpty) 'Authorization': 'Bearer $token',
+          'Accept': 'application/json',
+        },
+      );
+
+      if (response.statusCode != 200) {
+        debugPrint('❌ Profile fetch failed: HTTP ${response.statusCode}');
+      }
 
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body);
@@ -601,19 +682,13 @@ class _SignInScreenState extends State<SignInScreen> {
       await fetchAndSaveUserProfile();
 
       if (mounted) {
-        // Keep the chat session bound to the user who just signed in.
-        legacy_provider.Provider.of<ChatProvider>(
-          context,
-          listen: false,
-        ).setUserId(userId);
         _showSnackBar('Welcome ${user['name'] ?? ''}'.trim());
       }
 
-      // 3️⃣ Publish the session, then hand control back to whoever opened
-      // this screen (ensureLoggedIn/requireAuth) so the action they were
-      // attempting can resume.
+      // 3️⃣ Publish the session, then hand control back to the action that
+      // asked for sign-in.
       await AuthSession.instance.refresh();
-      if (mounted) Navigator.of(context).maybePop(true);
+      _finishSignIn();
     } on SocketException catch (e) {
       await _showError(
         title: AppErrorMessage.offlineTitle,
@@ -657,30 +732,21 @@ class _SignInScreenState extends State<SignInScreen> {
     AppSnackbar.info(context, message);
   }
 
+  /// Closes the sign-in screen, reporting whether a session now exists.
+  void _finishSignIn() {
+    if (!mounted) return;
+    final navigator = Navigator.of(context);
+    if (navigator.canPop()) {
+      navigator.pop(AuthSession.instance.isAuthenticated);
+    }
+  }
+
   /// Opens the HappyWedz Vendors app on the Play Store.
   ///
   /// Tries the `market:` scheme first so the Play Store app handles it
   /// directly; falls back to the https listing (browser / Play web) when the
   /// store app is unavailable, e.g. on a device without Play Services.
   Future<void> _openVendorApp() async {
-    // iOS: the business app's App Store listing.
-    if (Platform.isIOS) {
-      final appStore = Uri.parse(
-        'https://apps.apple.com/in/app/happywedz-bussiness/id6757634476',
-      );
-      try {
-        final opened = await launchUrl(
-          appStore,
-          mode: LaunchMode.externalApplication,
-        );
-        if (!opened) _showSnackBar('Could not open the App Store.');
-      } catch (e) {
-        debugPrint('Could not open vendor app listing: $e');
-        _showSnackBar('Could not open the App Store.');
-      }
-      return;
-    }
-
     const packageName = 'com.happy.happy_weds_vendors';
     final market = Uri.parse('market://details?id=$packageName');
     final web = Uri.parse(
@@ -713,6 +779,7 @@ class _SignInScreenState extends State<SignInScreen> {
   Future<void> _showError({
     required String title,
     required String message,
+    bool apple = false,
   }) async {
     if (!mounted) return;
     await ErrorPopup.show(
@@ -723,7 +790,7 @@ class _SignInScreenState extends State<SignInScreen> {
       // Deferred by a frame so the in-flight attempt finishes releasing the
       // re-entrancy guard before the retry starts.
       onRetry: () => WidgetsBinding.instance.addPostFrameCallback(
-        (_) => _signInWithGoogle(),
+        (_) => apple ? _signInWithApple() : _signInWithGoogle(),
       ),
     );
   }
@@ -736,9 +803,7 @@ class _SignInScreenState extends State<SignInScreen> {
       body: Container(
         decoration: const BoxDecoration(gradient: AppColors.headerGradient),
         child: SafeArea(
-          child: Stack(
-            children: [
-              LayoutBuilder(
+          child: LayoutBuilder(
             builder: (context, constraints) {
               return SingleChildScrollView(
                 physics: const ClampingScrollPhysics(),
@@ -752,7 +817,22 @@ class _SignInScreenState extends State<SignInScreen> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          SizedBox(height: height * 0.07),
+                          // Signing in is optional — the user can always
+                          // back out and keep browsing as a guest.
+                          Align(
+                            alignment: Alignment.centerLeft,
+                            child: IconButton(
+                              tooltip: 'Close',
+                              icon: const Icon(
+                                Icons.close_rounded,
+                                color: AppColors.textDark,
+                              ),
+                              onPressed: () =>
+                                  Navigator.of(context).maybePop(false),
+                            ),
+                          ),
+
+                          SizedBox(height: height * 0.03),
 
                           // Brand mark
                           FadeSlideIn(
@@ -795,7 +875,7 @@ class _SignInScreenState extends State<SignInScreen> {
                                 ),
                                 const SizedBox(height: AppSpacing.sm),
                                 Text(
-                                  widget.message ??
+                                  widget.reason ??
                                       'Sign in to plan, book and manage your\nbig day — all in one place.',
                                   textAlign: TextAlign.center,
                                   style: AppText.bodySm.copyWith(
@@ -849,6 +929,13 @@ class _SignInScreenState extends State<SignInScreen> {
                           const SizedBox(height: AppSpacing.lg),
 
                           PremiumButton.text(
+                            label: 'Continue browsing',
+                            expanded: true,
+                            onPressed: () =>
+                                Navigator.of(context).maybePop(false),
+                          ),
+
+                          PremiumButton.text(
                             label: 'Looking for a Business Account?',
                             expanded: true,
                             onPressed: _openVendorApp,
@@ -862,23 +949,6 @@ class _SignInScreenState extends State<SignInScreen> {
                 ),
               );
             },
-          ),
-              Positioned(
-                top: AppSpacing.sm,
-                left: AppSpacing.sm,
-                child: Material(
-                  color: Colors.white.withValues(alpha: 0.85),
-                  shape: const CircleBorder(),
-                  child: IconButton(
-                    icon: const Icon(Icons.close_rounded, color: AppColors.textDark),
-                    tooltip: 'Continue browsing',
-                    // Pushed on top of BottomBars by ensureLoggedIn/requireAuth,
-                    // so backing out just resumes as a guest — never a dead end.
-                    onPressed: () => Navigator.of(context).maybePop(false),
-                  ),
-                ),
-              ),
-            ],
           ),
         ),
       ),
@@ -1015,24 +1085,599 @@ class _AppleButton extends StatelessWidget {
 }
 
 
-/// Guards a protected action.
+class UserRoleScreen extends StatelessWidget {
+  const UserRoleScreen({Key? key}) : super(key: key);
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      body: Container(
+        decoration: const BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [
+              Color(0xFFFF69B4),
+              Color(0xFFFFB6C1),
+              Colors.white,
+            ],
+            stops: [0.0, 0.3, 0.6],
+          ),
+        ),
+        child: SafeArea(
+          child: Stack(
+            children: [
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const SizedBox(height: 130),
+
+                  // Progress indicator
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 30),
+                    child: Row(
+                      children: [
+                        Container(
+                          width: 60,
+                          height: 6,
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFE91E63),
+                            borderRadius: BorderRadius.circular(3),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Container(
+                          width: 30,
+                          height: 6,
+                          decoration: BoxDecoration(
+                            color: Colors.grey.shade400,
+                            borderRadius: BorderRadius.circular(3),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Container(
+                          width: 30,
+                          height: 6,
+                          decoration: BoxDecoration(
+                            color: Colors.grey.shade400,
+                            borderRadius: BorderRadius.circular(3),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 60),
+
+                  // Title
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 30),
+                    child: Text(
+                      'Tell us who you are',
+                      style: GoogleFonts.poppins(
+                        fontSize: 32,
+                        fontWeight: FontWeight.w600,
+                        color: const Color(0xFF424242),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 40),
+
+                  // Role buttons
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 30),
+                    child: Wrap(
+                      spacing: 15,
+                      runSpacing: 15,
+                      children: [
+                        _buildRoleButton(context, 'Bride'),
+                        _buildRoleButton(context, 'Groom'),
+                        _buildRoleButton(context, 'Other'),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+
+              // Skip button (cross on top right)
+              Positioned(
+                top: 20,
+                right: 20,
+                child: GestureDetector(
+                  onTap: () {
+                    Navigator.pushAndRemoveUntil(
+                      context,
+                      MaterialPageRoute(
+                        builder: (context) => const WeddingDateScreen(), // main screen
+                      ),
+                          (route) => false, // clear all previous routes
+                    );
+                  },
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: 0.9),
+                      borderRadius: BorderRadius.circular(20),
+                    ),
+                    child: Text(
+                      'Skip',
+                      style: const TextStyle(
+                        color: Color(0xFF424242),
+                        fontWeight: FontWeight.w600,
+                        fontSize: 14,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildRoleButton(BuildContext context, String label) {
+    return GestureDetector(
+      onTap: () {
+        Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (context) => const WeddingDateScreen(),
+          ),
+        );
+      },
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 35, vertical: 18),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(30),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withValues(alpha: 0.05),
+              blurRadius: 10,
+              offset: const Offset(0, 4),
+            ),
+          ],
+        ),
+        child: Text(
+          label,
+          style: GoogleFonts.poppins(
+            fontSize: 18,
+            color: const Color(0xFF424242),
+            fontWeight: FontWeight.w500,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class WeddingDateScreen extends StatefulWidget {
+  const WeddingDateScreen({Key? key}) : super(key: key);
+
+  @override
+  _WeddingDateScreenState createState() => _WeddingDateScreenState();
+}
+
+class _WeddingDateScreenState extends State<WeddingDateScreen> {
+  DateTime? selectedDate;
+  final TextEditingController _dateController = TextEditingController();
+
+  Future<void> _pickDate() async {
+    DateTime? picked = await showDatePicker(
+      context: context,
+      initialDate: selectedDate ?? DateTime.now(),
+      firstDate: DateTime(2020),
+      lastDate: DateTime(2100),
+    );
+
+    if (picked != null && picked != selectedDate) {
+      setState(() {
+        selectedDate = picked;
+        _dateController.text =
+        '${picked.day}/${picked.month}/${picked.year}';
+      });
+
+      // Navigate automatically after picking date
+      Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (context) => const WeddingCityScreen(),
+        ),
+      );
+    }
+  }
+
+  @override
+  void dispose() {
+    _dateController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      body: Container(
+        decoration: const BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [
+              Color(0xFFFF69B4),
+              Color(0xFFFFB6C1),
+              Colors.white,
+            ],
+            stops: [0.0, 0.3, 0.6],
+          ),
+        ),
+        child: SafeArea(
+          child: Stack(
+            children: [
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  // Back button (left)
+                  Padding(
+                    padding: const EdgeInsets.all(20),
+                    child: GestureDetector(
+                      onTap: () {
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (context) => const UserRoleScreen(),
+                          ),
+                        );
+                      },
+                      child: Container(
+                        width: 50,
+                        height: 50,
+                        decoration: BoxDecoration(
+                          color: Colors.white.withValues(alpha: 0.9),
+                          shape: BoxShape.circle,
+                        ),
+                        child: const Icon(
+                          Icons.arrow_back_ios_new,
+                          color: Color(0xFF424242),
+                          size: 20,
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 30),
+                  // Progress indicator
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 30),
+                    child: Row(
+                      children: [
+                        Container(
+                          width: 30,
+                          height: 6,
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFE91E63),
+                            borderRadius: BorderRadius.circular(3),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Container(
+                          width: 60,
+                          height: 6,
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFE91E63),
+                            borderRadius: BorderRadius.circular(3),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Container(
+                          width: 30,
+                          height: 6,
+                          decoration: BoxDecoration(
+                            color: Colors.grey.shade400,
+                            borderRadius: BorderRadius.circular(3),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 60),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 30),
+                    child: Text(
+                      'Do you have a wedding\ndate?',
+                      style: GoogleFonts.poppins(
+                        fontSize: 32,
+                        fontWeight: FontWeight.w600,
+                        color: const Color(0xFF424242),
+                        height: 1.3,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 40),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 30),
+                    child: TextFormField(
+                      controller: _dateController,
+                      readOnly: true,
+                      onTap: _pickDate,
+                      decoration: InputDecoration(
+                        hintText: 'Select Date',
+                        hintStyle: GoogleFonts.poppins(
+                          fontSize: 16,
+                          color: Colors.grey.shade400,
+                        ),
+                        filled: true,
+                        fillColor: Colors.white,
+                        contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 20, vertical: 18),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(12),
+                          borderSide: BorderSide(
+                              color: Colors.grey.shade300, width: 1),
+                        ),
+                      ),
+                      style: GoogleFonts.poppins(
+                        fontSize: 16,
+                        color: Colors.black,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+
+              // Skip button (top right cross)
+              Positioned(
+                top: 20,
+                right: 20,
+                child: GestureDetector(
+                  onTap: () {
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (context) => const WeddingCityScreen(),
+                      ),
+                    );
+                  },
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: 0.9),
+                      borderRadius: BorderRadius.circular(20), // pill-shaped
+                    ),
+                    child: Text(
+                      'Skip',
+                      style: const TextStyle(
+                        color: Color(0xFF424242),
+                        fontWeight: FontWeight.w600,
+                        fontSize: 14,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+
+class WeddingCityScreen extends StatefulWidget {
+  const WeddingCityScreen({Key? key}) : super(key: key);
+
+  @override
+  State<WeddingCityScreen> createState() => _WeddingCityScreenState();
+}
+
+class _WeddingCityScreenState extends State<WeddingCityScreen> {
+  String? selectedCity; // keep track of selected city
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      body: Container(
+        decoration: const BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [
+              Color(0xFFFF69B4),
+              Color(0xFFFFB6C1),
+              Colors.white,
+            ],
+            stops: [0.0, 0.3, 0.6],
+          ),
+        ),
+        child: SafeArea(
+          child: Stack(
+            children: [
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  // Back button (left)
+                  Padding(
+                    padding: const EdgeInsets.all(20),
+                    child: GestureDetector(
+                      onTap: () => Navigator.pop(context),
+                      child: Container(
+                        width: 50,
+                        height: 50,
+                        decoration: BoxDecoration(
+                          color: Colors.white.withValues(alpha: 0.9),
+                          shape: BoxShape.circle,
+                        ),
+                        child: const Icon(
+                          Icons.arrow_back_ios_new,
+                          color: Color(0xFF424242),
+                          size: 20,
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 30),
+
+                  // Progress indicator
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 30),
+                    child: Row(
+                      children: [
+                        _progressBar(30, true),
+                        const SizedBox(width: 8),
+                        _progressBar(30, true),
+                        const SizedBox(width: 8),
+                        _progressBar(60, true),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 60),
+
+                  // Title
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 30),
+                    child: Text(
+                      'Which city is your\nwedding in?',
+                      style: GoogleFonts.poppins(
+                        fontSize: 32,
+                        fontWeight: FontWeight.w600,
+                        color: const Color(0xFF424242),
+                        height: 1.3,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 40),
+
+                  // City buttons
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 30),
+                    child: Wrap(
+                      spacing: 15,
+                      runSpacing: 15,
+                      children: [
+                        _buildCityButton(context, 'Delhi NCR'),
+                        _buildCityButton(context, 'Mumbai'),
+                        _buildCityButton(context, 'Bangalore'),
+                        _buildCityButton(context, 'Hyderabad'),
+                        _buildCityButton(context, 'Chennai'),
+                        _buildCityButton(context, 'Pune'),
+                        _buildCityButton(context, 'Lucknow'),
+                        _buildCityButton(context, 'Jaipur'),
+                        _buildCityButton(context, 'Other'),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+
+              // Skip button (cross on top right)
+              Positioned(
+                top: 20,
+                right: 20,
+                child: GestureDetector(
+                  onTap: () {
+                    Navigator.pushAndRemoveUntil(
+                      context,
+                      MaterialPageRoute(builder: (context) => const AuthGate()),
+                          (route) => false,
+                    );
+                  },
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: 0.9),
+                      borderRadius: BorderRadius.circular(20), // pill-shaped for text
+                    ),
+                    child: Text(
+                      'Skip',
+                      style: const TextStyle(
+                        color: Color(0xFF424242),
+                        fontWeight: FontWeight.w600,
+                        fontSize: 14,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildCityButton(BuildContext context, String label) {
+    final bool isSelected = selectedCity == label;
+
+    return GestureDetector(
+      onTap: () {
+        setState(() {
+          selectedCity = label;
+        });
+
+        // Navigate after short delay so color shows before navigation
+        Future.delayed(const Duration(milliseconds: 100), () {
+          Navigator.pushAndRemoveUntil(
+            context,
+            MaterialPageRoute(builder: (context) => const AuthGate()),
+                (route) => false,
+          );
+        });
+      },
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 16),
+        decoration: BoxDecoration(
+          color: isSelected ? const Color(0xFFE91E63) : Colors.white,
+          borderRadius: BorderRadius.circular(30),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withValues(alpha: 0.05),
+              blurRadius: 10,
+              offset: const Offset(0, 4),
+            ),
+          ],
+        ),
+        child: Text(
+          label,
+          style: GoogleFonts.poppins(
+            fontSize: 17,
+            color: isSelected ? Colors.white : const Color(0xFF424242),
+            fontWeight: FontWeight.w500,
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _progressBar(double width, bool active) {
+    return Container(
+      width: width,
+      height: 6,
+      decoration: BoxDecoration(
+        color: active ? const Color(0xFFE91E63) : Colors.grey.shade400,
+        borderRadius: BorderRadius.circular(3),
+      ),
+    );
+  }
+}
+
+
+
+/// The one gate for protected actions.
 ///
-/// The app is guest-first — [AuthGate] no longer gates the root screen — so
-/// this is the single mechanism every protected action goes through: it
-/// resolves `true` immediately if the session is still valid, and otherwise
-/// opens [SignInScreen] inline and resumes the caller with the result once
-/// it's dismissed (`true` on successful sign-in, `false` if the guest backed
-/// out). Callers follow the same pattern everywhere:
-/// ```dart
-/// final loggedIn = await ensureLoggedIn(context);
-/// if (!loggedIn) return; // guest backed out — stay on the current screen
-/// // ...continue the protected action
 /// ```
-/// [message] lets the caller explain why sign-in is needed, e.g. "Sign in to
-/// save to your wishlist" — shown on [SignInScreen].
-Future<bool> ensureLoggedIn(
+/// protected action → session valid? → yes: continue
+///                                    → no:  sign-in screen → success? continue
+///                                                          → cancel:  stay guest
+/// ```
+///
+/// Returns `true` when the caller may continue: the user was already signed in
+/// or has just signed in. The sign-in screen is pushed *on top* of the current
+/// screen and pops itself afterwards, so the user lands back exactly where they
+/// were and the original action runs — no trip back to Home.
+///
+/// [reason] is shown on the sign-in screen ("Sign in to book this stay").
+/// Concurrent calls share one sign-in screen instead of stacking several.
+Future<bool> requireAuthentication(
   BuildContext context, {
-  String? message,
   String? reason,
 }) async {
   if (await AuthSession.instance.refresh()) return true;
@@ -1041,15 +1686,17 @@ Future<bool> ensureLoggedIn(
   final pending = _pendingSignIn;
   if (pending != null) return pending;
 
-  final future = Navigator.of(context, rootNavigator: true)
+  final navigator = Navigator.of(context, rootNavigator: true);
+  final future = navigator
       .push<bool>(
-        MaterialPageRoute(
-          builder: (_) => SignInScreen(message: message ?? reason),
+        AnimatedPageRoute<bool>(
+          page: SignInScreen(reason: reason),
+          style: PageTransitionStyle.slideUp,
           fullscreenDialog: true,
         ),
       )
       // The route result is a hint; the session is the source of truth.
-      .then((r) => r == true || AuthSession.instance.isAuthenticated);
+      .then((_) => AuthSession.instance.isAuthenticated);
   _pendingSignIn = future;
   try {
     return await future;
@@ -1058,25 +1705,16 @@ Future<bool> ensureLoggedIn(
   }
 }
 
-/// Concurrent protected actions share one sign-in screen.
 Future<bool>? _pendingSignIn;
 
-/// The one gate for protected actions — returns `true` when the caller may
-/// continue (already signed in, or just signed in). [reason] is shown on the
-/// sign-in screen, e.g. "Sign in to book this stay".
-Future<bool> requireAuthentication(
-  BuildContext context, {
-  String? reason,
-  String? message,
-}) => ensureLoggedIn(context, reason: reason, message: message);
-
-/// Alias kept for call sites that read more naturally as "require auth before
-/// this action" — identical behaviour to [ensureLoggedIn].
-Future<bool> requireAuth(BuildContext context, {String? message}) =>
-    ensureLoggedIn(context, message: message);
+/// Kept for existing call sites — every protected action goes through
+/// [requireAuthentication], which asks a guest to sign in and then continues.
+Future<bool> ensureLoggedIn(BuildContext context, {String? reason}) =>
+    requireAuthentication(context, reason: reason);
 
 /// Logout entry point used everywhere: clears the session, then unwinds the
-/// navigator so no protected screen is left behind [AuthGate].
+/// navigator so no protected screen is left behind. The app continues in
+/// guest mode on the Home tab.
 Future<void> signOutToLogin(BuildContext context) async {
   // AUDIT FIX (async context): the navigator was resolved *after* the await,
   // and `Navigator.maybeOf(context)` on a context whose element has since been
@@ -1085,7 +1723,7 @@ Future<void> signOutToLogin(BuildContext context) async {
   // GlobalKey and stays safe to read at any time.
   final NavigatorState? fallback = Navigator.maybeOf(context);
 
-  await AuthSession.instance.signOut();
+  await AuthSession.instance.signOut(reason: SignOutReason.userLogout);
 
   final navigator = rootNavigatorKey.currentState ?? fallback;
   if (navigator != null && navigator.mounted && navigator.canPop()) {
@@ -1692,6 +2330,7 @@ class AuthUtils {
   static Future<bool> isTokenExpired() async {
     return !await AuthSession.instance.refresh();
   }
+
 
   // Logout function
   static Future<void> logout() => AuthSession.instance.signOut();

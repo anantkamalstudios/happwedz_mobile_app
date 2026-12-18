@@ -116,6 +116,12 @@ Map<String, dynamic> _quotesBody() => {
               'quotationId': id,
               'quoteChildId': 'C$id',
               'fareBreakup': {'totalFare': fare, 'totalTax': 6172.8},
+              // The results page hides cars too small for the group since
+              // 2026-12-11 (web parity); the worst-case 10 pax / 10 bags query
+              // needs a car that carries them, and two-digit counts are the
+              // widest labels anyway.
+              'paxCount': 10,
+              'luggageCount': 10,
               'model': 'Toyota Innova Crysta 2.8 ZX Automatic',
               'policies': {
                 'inclusions': ['Driver allowance', 'Meet and greet'],
