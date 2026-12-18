@@ -111,17 +111,16 @@ Code side (done):
   foreground alert `false` rakhta hai)
 - `FirebaseAppDelegateProxyEnabled = true` (APNs token swizzling se Firebase ko mil jata hai)
 
-Aapko manually karna hai (Apple/Firebase portal, code se nahi hota):
-1. **App ID par Push Notifications capability ON**: Xcode -> Runner -> Signing & Capabilities mein "Push Notifications"
-   dikhna chahiye (entitlements file se aa jati hai). Automatic signing App ID update kar deta hai, agar Apple account
-   Admin/App Manager role ka hai. Na ho to developer.apple.com -> Identifiers -> `com.happy.happyWedz` -> Push Notifications tick.
-2. Xcode -> **+ Capability -> Background Modes -> Remote notifications** (Info.plist mein already hai, capability tab mein tick dikhe to achha).
-3. Firebase Console -> Project settings -> Cloud Messaging -> iOS app (`com.happy.happyWedz`) -> **APNs Authentication Key (.p8)**
-   upload karo (Key ID + Team ID `6629B5W5MT`). **Ye na ho to iOS par push kabhi nahi aayega.**
-4. Push sirf **real iPhone** par aata hai (simulator par nahi). Pehle login karo; app login ke baad permission maangti hai.
-5. Backend (`/api/...registerDevice`) ko token `platform: 'ios'` ke saath jata hai; server ko FCM se iOS push bhejna aana chahiye.
+Apple/Firebase portal side (code se nahi hota):
+1. [x] **App ID par Push Notifications capability** - Xcode (Signing & Capabilities) mein Push Notifications dikh rahi hai, signing error nahi.
+2. [x] **Background Modes -> Remote notifications** - Xcode mein tick hai (Info.plist mein bhi hai).
+3. [x] **Firebase APNs Authentication Key (.p8)** - Firebase Console -> Cloud Messaging -> iOS app mein upload ho chuki hai
+   (Key ID + Team ID `6629B5W5MT`). Dhyan rahe: Firebase mein jo Team ID diya hai wo Xcode ke Team ("DREAMS TO FLY") ka hi hona chahiye.
+4. [ ] Real iPhone par test: login karo, permission Allow karo, Firebase se test message bhejo (background / killed / foreground).
+   Push simulator par nahi aata.
+5. [ ] Backend se iOS push: app token `platform: 'ios'` ke saath register karti hai; server ko FCM se iOS push bhejna aana chahiye.
 
-Jab tak 1-3 nahi hote, app crash nahi hogi - `push_service.dart` mein APNs token null ho to token register kiye bina
+Agar 1-3 mein se kuch missing ho, app crash nahi hogi - `push_service.dart` mein APNs token null ho to token register kiye bina
 return ho jata hai (try/catch bhi hai) - bas iOS par push nahi aayega.
 
 ## 7. Podfile (`ios/Podfile`)
