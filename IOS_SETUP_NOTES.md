@@ -39,6 +39,19 @@ Info.plist mein merge kar di gayi hain, baaki sab iOS ka hi hai.
 | Version | `FLUTTER_BUILD_NAME` / `FLUTTER_BUILD_NUMBER` pubspec `version:` se aata hai |
 | App Store category | `public.app-category.business` (`INFOPLIST_KEY_LSApplicationCategoryType`) |
 
+### App version (iOS ka alag hai - merge mein dhyan rakho)
+
+`pubspec.yaml` ka `version:` iOS branch par **`1.5.1+13`** hai; Android branch (`recovered-local-code`) par `1.0.0+xx` hota hai.
+Merge karte waqt `version:` line par conflict aaye to **iOS wali (`1.5.x+N`) hi rakho**.
+
+Kyun: app ka mandatory-update popup (`lib/core/services/update_service.dart`) installed version (pubspec se) ko
+App Store ke live version se compare karta hai. Installed `1.0.0` aur store `1.5` ho to "Update Available" popup aata hai
+jo app block kar deta hai.
+
+- App Store live: 1.5 | TestFlight uploads: 1.5.0 (11), 1.5.1 (12)
+- Har naye TestFlight/App Store upload se pehle `+N` (build number) badhao; version `X.Y.Z` store ke live version se **>=** hona chahiye.
+- Version badalne ke baad full rebuild/re-run chahiye (hot restart se Info.plist ka version nahi badalta).
+
 ## 3. Firebase (iOS)
 
 - File: `ios/Runner/GoogleService-Info.plist` (git mein tracked hai, **replace/delete mat karna**).
