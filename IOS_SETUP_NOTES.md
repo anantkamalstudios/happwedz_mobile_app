@@ -45,6 +45,12 @@ Info.plist mein merge kar di gayi hain, baaki sab iOS ka hi hai.
 - Firebase project: `happywedz-9e055`
 - iOS `BUNDLE_ID` plist mein: `com.happy.happyWedz` (Runner ke bundle ID se match hona zaroori hai).
 - `REVERSED_CLIENT_ID` = Info.plist ke `CFBundleURLSchemes` wali value (Google Sign-In callback).
+  **GoogleService-Info.plist replace karo to Info.plist ka URL scheme bhi naye `REVERSED_CLIENT_ID` se update karna zaroori hai.**
+- Plist 18-Dec-2026 ko dobara download karke replace ki gayi (naya iOS OAuth client:
+  `5404414440-5glvsuqtqatq7afcvqlo8m0ipodcvfsq`). Project, bundle ID aur API key same rahe.
+- `lib/main.dart` ka `serverClientId` **web client** (type 3) hai, plist badalne se wo nahi badalta.
+- `android/app/google-services.json` mein purana iOS client (`...h9lrfcs3...`) abhi bhi `other_platform_oauth_client` mein hai.
+  Android ke liye harmless hai; Android PC par Firebase se naya `google-services.json` download karna ho to wahin se karo.
 - `AppDelegate.swift` mein `import Firebase` + `FirebaseApp.configure()` **native side par** hota hai,
   phir `GeneratedPluginRegistrant.register(with: self)`. Dart side `Firebase.initializeApp()` bhi chalta hai.
 - Info.plist: `FirebaseAppDelegateProxyEnabled = true`.
@@ -56,7 +62,7 @@ mein dono already hain, Apple button sirf `Platform.isIOS` par dikhta hai.
 
 **Google Sign-In ke liye iOS requirements**
 - `CFBundleURLTypes` -> URL scheme = `REVERSED_CLIENT_ID`
-  (`com.googleusercontent.apps.5404414440-h9lrfcs3qh4godlcn591tqqciml6a7ft`)
+  (`com.googleusercontent.apps.5404414440-5glvsuqtqatq7afcvqlo8m0ipodcvfsq`)
 - `LSApplicationQueriesSchemes` -> `google`, `com.googleusercontent.apps`
 - `GoogleService-Info.plist` sahi bundle ID ke saath
 
@@ -93,17 +99,30 @@ Origin ke `lib` ka code `tel:`, `mailto:`, `sms:`, `whatsapp:`, `upi:` links `ur
 
 ## 6. Entitlements (`ios/Runner/Runner.entitlements`)
 
-Abhi sirf `com.apple.developer.applesignin` hai.
+`com.apple.developer.applesignin` aur `aps-environment = development` (push ke liye). Archive/TestFlight/App Store build mein Xcode automatic signing isse khud `production` kar deta hai.
 
-**Push notifications (naya feature, Android branch se aaya)** - `firebase_messaging` +
-`flutter_local_notifications` ke liye iOS par ye karna padega (Apple Developer account se, code se nahi):
-1. Xcode -> Runner target -> Signing & Capabilities -> **+ Push Notifications** (ye `aps-environment` entitlement add karega).
-2. Xcode -> **+ Background Modes** -> Remote notifications (Info.plist mein `UIBackgroundModes` already daal diya hai).
-3. Firebase Console -> Project settings -> Cloud Messaging -> iOS app par **APNs Auth Key (.p8)** upload karo.
-4. Push sirf **real device** par aata hai, simulator par nahi.
+**Push notifications (Android branch se aaya feature) - iOS status**
 
-Jab tak ye nahi hota, app crash nahi hogi - `push_service.dart` mein APNs token null ho to token register kiye bina return ho jata hai
-(try/catch bhi hai) - bas iOS par push nahi aayega.
+Code side (done):
+- `Runner.entitlements` -> `aps-environment`
+- `Info.plist` -> `UIBackgroundModes: remote-notification`
+- `AppDelegate.swift` -> `UNUserNotificationCenter.current().delegate = self` (foreground banners ke liye,
+  kyunki `push_service.dart` foreground push khud `flutter_local_notifications` se dikhata hai aur FCM ka
+  foreground alert `false` rakhta hai)
+- `FirebaseAppDelegateProxyEnabled = true` (APNs token swizzling se Firebase ko mil jata hai)
+
+Aapko manually karna hai (Apple/Firebase portal, code se nahi hota):
+1. **App ID par Push Notifications capability ON**: Xcode -> Runner -> Signing & Capabilities mein "Push Notifications"
+   dikhna chahiye (entitlements file se aa jati hai). Automatic signing App ID update kar deta hai, agar Apple account
+   Admin/App Manager role ka hai. Na ho to developer.apple.com -> Identifiers -> `com.happy.happyWedz` -> Push Notifications tick.
+2. Xcode -> **+ Capability -> Background Modes -> Remote notifications** (Info.plist mein already hai, capability tab mein tick dikhe to achha).
+3. Firebase Console -> Project settings -> Cloud Messaging -> iOS app (`com.happy.happyWedz`) -> **APNs Authentication Key (.p8)**
+   upload karo (Key ID + Team ID `6629B5W5MT`). **Ye na ho to iOS par push kabhi nahi aayega.**
+4. Push sirf **real iPhone** par aata hai (simulator par nahi). Pehle login karo; app login ke baad permission maangti hai.
+5. Backend (`/api/...registerDevice`) ko token `platform: 'ios'` ke saath jata hai; server ko FCM se iOS push bhejna aana chahiye.
+
+Jab tak 1-3 nahi hote, app crash nahi hogi - `push_service.dart` mein APNs token null ho to token register kiye bina
+return ho jata hai (try/catch bhi hai) - bas iOS par push nahi aayega.
 
 ## 7. Podfile (`ios/Podfile`)
 
