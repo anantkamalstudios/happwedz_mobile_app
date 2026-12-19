@@ -481,6 +481,7 @@ class _MakeupTryOnScreenState extends State<MakeupTryOnScreen> {
             ),
             SizedBox(height: 16),
             DropdownButtonFormField<String>(
+              isExpanded: true,
               value: _selectedDetailedCategory,
               decoration: InputDecoration(
                 labelText: 'Product Category',
@@ -1753,6 +1754,7 @@ class _LancomeMakeupTryOnScreenState extends State<LancomeMakeupTryOnScreen>
               color: Color(0xFFFCE4EC).withValues(alpha: 0.3),
             ),
             child: DropdownButtonFormField<String>(
+              isExpanded: true,
               value: _selectedDetailedCategory,
               decoration: InputDecoration(
                 labelText: 'Product Category',

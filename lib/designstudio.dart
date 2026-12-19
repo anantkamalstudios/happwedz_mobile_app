@@ -435,6 +435,7 @@ class _LancomeMakeupTryOnScreen1State extends State<LancomeMakeupTryOnScreen1>
               border: Border.all(color: Color(0xFFFF69B4).withValues(alpha: 0.3)),
             ),
             child: DropdownButtonFormField<String>(
+              isExpanded: true,
               value: _selectedDetailedCategory,
               decoration: InputDecoration(
                 labelText: 'Makeup Category',

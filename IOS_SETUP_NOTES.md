@@ -41,14 +41,14 @@ Info.plist mein merge kar di gayi hain, baaki sab iOS ka hi hai.
 
 ### App version (iOS ka alag hai - merge mein dhyan rakho)
 
-`pubspec.yaml` ka `version:` iOS branch par **`1.5.2+14`** hai; Android branch (`recovered-local-code`) par `1.0.0+xx` hota hai.
+`pubspec.yaml` ka `version:` iOS branch par **`1.5.3+15`** hai; Android branch (`recovered-local-code`) par `1.0.0+xx` hota hai.
 Merge karte waqt `version:` line par conflict aaye to **iOS wali (`1.5.x+N`) hi rakho**.
 
 Kyun: app ka mandatory-update popup (`lib/core/services/update_service.dart`) installed version (pubspec se) ko
 App Store ke live version se compare karta hai. Installed `1.0.0` aur store `1.5` ho to "Update Available" popup aata hai
 jo app block kar deta hai.
 
-- App Store/TestFlight: 1.5 live, 1.5.0 (11), 1.5.1 (12) - **1.5.1 approved, uski train band hai (Apple error 90062/90186)**, isliye naya version 1.5.2+ chahiye
+- App Store/TestFlight: 1.5 live, 1.5.0 (11), 1.5.1 (12) - **1.5.1 approved, uski train band hai (Apple error 90062/90186)**, isliye naya version 1.5.2 (14) bana, phir 1.5.3 (15)
 - **Jo version ek baar approve/release ho gaya use dobara upload nahi kar sakte** - agle upload par `X.Y.Z` badhana hi padega (sirf build number nahi).
 - Har naye TestFlight/App Store upload se pehle `+N` (build number) badhao; version `X.Y.Z` store ke live version se **>=** hona chahiye.
 - Version badalne ke baad full rebuild/re-run chahiye (hot restart se Info.plist ka version nahi badalta).

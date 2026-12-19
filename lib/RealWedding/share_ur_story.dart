@@ -2570,6 +2570,7 @@ class _ShareWeddingStoryState extends State<ShareWeddingStory> {
         isLoadingCultures
             ? const AppLoader()
             : DropdownButtonFormField<String>(
+          isExpanded: true,
           value: selectedCulture,
           items: cultures.map((c) => DropdownMenuItem(value: c, child: Text(c))).toList(),
           onChanged: (v) => setState(() => selectedCulture = v),
@@ -3029,6 +3030,7 @@ class _ShareWeddingStoryState extends State<ShareWeddingStory> {
       _gradientTitle("Highlights"),
       const SizedBox(height: 12),
       DropdownButtonFormField<String>(
+        isExpanded: true,
         decoration: InputDecoration(labelText: "Wedding Themes", border: OutlineInputBorder()),
         value: selectedTheme,
         hint: const Text("Select a theme"),

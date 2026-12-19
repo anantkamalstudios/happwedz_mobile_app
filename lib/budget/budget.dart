@@ -621,11 +621,12 @@ class _BudgetPageState extends State<BudgetPage> {
             child: Column(
               children: [
                 DropdownButtonFormField<int>(
+                  isExpanded: true,
                   value: selectedCat >= 0 ? selectedCat : null,
                   items: categories
                       .asMap()
                       .entries
-                      .map((e) => DropdownMenuItem(value: e.key, child: Text(e.value.name)))
+                      .map((e) => DropdownMenuItem(value: e.key, child: Text(e.value.name, overflow: TextOverflow.ellipsis)))
                       .toList(),
                   onChanged: (v) {
                     setState(() {
@@ -651,9 +652,10 @@ class _BudgetPageState extends State<BudgetPage> {
                       return const Center(child: CircularProgressIndicator());
                     }
                     return DropdownButtonFormField<int>(
+                      isExpanded: true,
                       value: subcats.any((s) => s.id == selectedSubcatId) ? selectedSubcatId : null,
                       items: subcats
-                          .map((s) => DropdownMenuItem(value: s.id, child: Text(s.name)))
+                          .map((s) => DropdownMenuItem(value: s.id, child: Text(s.name, overflow: TextOverflow.ellipsis)))
                           .toList(),
                       onChanged: subcats.isEmpty
                           ? null
@@ -662,7 +664,7 @@ class _BudgetPageState extends State<BudgetPage> {
                         debugPrint('✅ Subcategory selected: $v');
                       }),
                       decoration: const InputDecoration(labelText: 'Subcategory'),
-                      hint: const Text('Select Subcategory'),
+                      hint: const Text('Select Subcategory', overflow: TextOverflow.ellipsis),
                     );
                   },
                 ),

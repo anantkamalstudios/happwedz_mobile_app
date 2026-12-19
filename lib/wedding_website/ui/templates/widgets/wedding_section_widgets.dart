@@ -711,6 +711,7 @@ class _WeddingRsvpSectionState extends State<WeddingRsvpSection> {
                   ),
                   const SizedBox(height: AppSpacing.md),
                   DropdownButtonFormField<String>(
+                    isExpanded: true,
                     initialValue: _attending,
                     decoration: const InputDecoration(labelText: 'Will you attend?'),
                     items: const [
